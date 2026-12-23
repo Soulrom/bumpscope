@@ -54,11 +54,11 @@ AFFECTS YOUR CODE (1)
 (method calls on instances are not analyzed)
 ```
 
-Use `--from` and `--to` with a package name to choose its versions yourself, for example when the project has no `.venv`. When nothing matches, `check` lists the package under NO IMPACT FOUND, never says that the update is safe: see [limitations](#limitations). A package that cannot be compared, for example because the version is missing on PyPI or the download fails, is listed under COULD NOT CHECK with the reason.
+Use `--from` and `--to` with a package name to choose its versions yourself, for example when the project has no `.venv`. When nothing matches, `check` lists the package under NO IMPACT FOUND, never says that the update is safe: see [limitations](#limitations). A package that cannot be compared, for example because the version is missing on PyPI or the download fails, is listed under COULD NOT CHECK with the reason. Files of your project that cannot be parsed are listed under FILES NOT ANALYZED. bumpscope parses your code with the Python it runs on, so run it on a version at least as new as your project's.
 
 The report goes to stdout; progress and errors go to stderr, so `bumpscope check httpx > report.txt` captures only the report.
 
-Exit codes, for scripts and CI: `0` nothing found, `1` impacts found, `2` a package could not be checked or the command failed.
+Exit codes, for scripts and CI: `0` nothing found, `1` impacts found, `2` a package or a file of your project could not be checked, or the command failed.
 
 #### Markdown report for CI
 
@@ -68,7 +68,7 @@ Exit codes, for scripts and CI: `0` nothing found, `1` impacts found, `2` a pack
 - run: uv run bumpscope check --format markdown >> "$GITHUB_STEP_SUMMARY"
 ```
 
-The step fails when impacts are found (exit code `1`) or a package could not be checked (`2`). Add `continue-on-error: true` to report without failing the job.
+The step fails when impacts are found (exit code `1`) or a package or file could not be checked (`2`). Add `continue-on-error: true` to report without failing the job.
 
 ### `diff`: every breaking change between two versions
 

@@ -50,6 +50,11 @@ The dotted path where an API object is defined, e.g. `httpx._api.get`.
 **Usage**:
 A place in the checked project's code that references a Public path or Definition path.
 
+**Unparsed file**:
+A file of the checked project that could not be read or parsed, with the reason, e.g. a syntax
+error. Usages in it are unknown, so a run with an Unparsed file is incomplete.
+_Avoid_: skipped file, broken file
+
 **Impact**:
 A Breaking change that matches a Usage, located at file and line. When no Impacts are found,
 the result is "no impact found", never "safe".

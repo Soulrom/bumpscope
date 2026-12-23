@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from bumpscope.usages import Usage, find_usages, imported_modules
+from bumpscope.usages import UnparsedFile, Usage, find_usages, imported_modules
 
 
 def _usages(tmp_path: Path, source: str, roots: set[str] | None = None) -> list[Usage]:
@@ -78,8 +78,22 @@ def test_other_packages_and_relative_imports_are_ignored(tmp_path):
     assert _usages(tmp_path, source) == []
 
 
-def test_files_that_do_not_parse_are_skipped(tmp_path):
-    assert _usages(tmp_path, "def broken(:\n") == []
+def test_files_that_do_not_parse_are_skipped_and_reported(tmp_path):
+    (tmp_path / "bad.py").write_text("import httpx\nprint 'x'\n", encoding="utf-8")
+    (tmp_path / "good.py").write_text("import httpx\n", encoding="utf-8")
+    files = [tmp_path / "bad.py", tmp_path / "good.py"]
+
+    unparsed: list[UnparsedFile] = []
+    usages = find_usages(files, {"httpx"}, tmp_path, unparsed)
+
+    assert usages == [Usage("httpx", Path("good.py"), 1)]
+    [bad] = unparsed
+    assert bad.file == Path("bad.py")
+    assert bad.reason.startswith("line 2: ")
+
+    unparsed = []
+    assert [m.file for m in imported_modules(files, tmp_path, unparsed)] == [Path("good.py")]
+    assert unparsed == [bad]
 
 
 def _imported(tmp_path: Path, source: str) -> list[tuple[str, int, bool]]:
@@ -145,5 +159,9 @@ def test_files_that_cannot_be_read_are_skipped(tmp_path):
     # A file can vanish or be unreadable between the directory walk and the parse.
     gone = tmp_path / "gone.py"
 
-    assert imported_modules([gone], tmp_path) == []
+    unparsed: list[UnparsedFile] = []
+    assert imported_modules([gone], tmp_path, unparsed) == []
     assert find_usages([gone], {"httpx"}, tmp_path) == []
+    assert [(u.file, u.reason) for u in unparsed] == [
+        (Path("gone.py"), "No such file or directory")
+    ]

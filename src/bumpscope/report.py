@@ -9,6 +9,7 @@ from rich.console import Console
 from rich.markup import escape
 
 from bumpscope.impact import Impact
+from bumpscope.usages import UnparsedFile
 
 # Shared by all commands: 0 nothing found, 1 something found, 2 error.
 EXIT_OK = 0
@@ -74,6 +75,8 @@ class PackageResult:
 @dataclass(frozen=True)
 class Report:
     results: tuple[PackageResult, ...]
+    # Project files whose code was not analyzed, so Impacts in them are missed.
+    unparsed: tuple[UnparsedFile, ...] = ()
 
     def _sorted(self, keep) -> list[PackageResult]:
         return sorted((r for r in self.results if keep(r)), key=lambda r: r.package.lower())
@@ -95,10 +98,11 @@ class Report:
         return self._sorted(lambda r: r.is_up_to_date)
 
     def exit_code(self) -> int:
-        """1 if anything is affected; otherwise 2 if anything is unchecked; otherwise 0."""
+        """1 if anything is affected; otherwise 2 if a package or a file was not checked;
+        otherwise 0."""
         if self.affected:
             return EXIT_FOUND
-        if self.unchecked:
+        if self.unchecked or self.unparsed:
             return EXIT_ERROR
         return EXIT_OK
 
@@ -132,7 +136,8 @@ def _versions(result: PackageResult) -> str:
 
 
 def render_text(report: Report, console: Console) -> None:
-    """Print the report: affected, unchecked, no impact, up-to-date count, limitation note."""
+    """Print the report: affected, unchecked, files not analyzed, no impact, up-to-date count,
+    limitation note."""
     updates = len(report.results) - len(report.up_to_date)
     console.print(f"{count(updates, 'update')} available\n")
 
@@ -160,6 +165,12 @@ def render_text(report: Report, console: Console) -> None:
             console.print(f"  {escape(name)}: {escape(str(result.reason))}")
         console.print()
 
+    if report.unparsed:
+        console.print(f"[bold]FILES NOT ANALYZED ({len(report.unparsed)})[/bold]")
+        for unparsed in report.unparsed:
+            console.print(f"  {escape(f'{unparsed.file.as_posix()}: {unparsed.reason}')}")
+        console.print()
+
     if report.no_impact:
         console.print(f"[bold]NO IMPACT FOUND ({len(report.no_impact)})[/bold]")
         console.print("  " + ", ".join(_versions(r) for r in report.no_impact))
@@ -180,6 +191,8 @@ def _impact_line(impact: Impact) -> str:
 
 # GitHub PR comments allow about 65,000 characters; leave room for whatever wraps the report.
 MARKDOWN_LIMIT = 60_000
+# Files not analyzed that the Markdown report names. A project can hold hundreds, e.g. templates.
+MAX_UNPARSED = 50
 
 # Characters that mean something in GitHub Markdown, escaped in free text such as a reason.
 _MARKDOWN_SPECIAL = re.compile(r"([\\`*_{}\[\]<>()#+!|~])")
@@ -227,7 +240,10 @@ def _md_title(report: Report) -> str:
 def _assemble(report: Report, impacts_shown: int, no_impact_shown: int) -> str:
     """The Markdown report with only the first `impacts_shown` Impact rows and the first
     `no_impact_shown` NO IMPACT FOUND packages. Everything else is always complete."""
-    lines = [f"## bumpscope: {_md_title(report)}", ""]
+    title = _md_title(report)
+    if report.unparsed:
+        title += f", {count(len(report.unparsed), 'file')} not analyzed"
+    lines = [f"## bumpscope: {title}", ""]
 
     if report.affected:
         lines += ["### Affects your code", ""]
@@ -258,6 +274,15 @@ def _assemble(report: Report, impacts_shown: int, no_impact_shown: int) -> str:
             versions = _md_range(result)
             reason = _md_text(str(result.reason))
             lines.append(f"- `{result.package}`{' ' + versions if versions else ''}: {reason}")
+        lines.append("")
+
+    if report.unparsed:
+        lines += ["### Files not analyzed", ""]
+        for unparsed in report.unparsed[:MAX_UNPARSED]:
+            lines.append(f"- `{unparsed.file.as_posix()}`: {_md_text(unparsed.reason)}")
+        hidden = len(report.unparsed) - MAX_UNPARSED
+        if hidden > 0:
+            lines.append(f"- ...and {count(hidden, 'more file')}")
         lines.append("")
 
     if report.no_impact:

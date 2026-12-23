@@ -18,6 +18,14 @@ class Usage:
     unpacks_kwargs: bool = False
 
 
+@dataclass(frozen=True)
+class UnparsedFile:
+    """A project file that could not be read or parsed, so its code was not analyzed."""
+
+    file: Path
+    reason: str
+
+
 def _bindings(tree: ast.Module) -> dict[str, str]:
     """Map each name an absolute import binds to the dotted path it stands for.
 
@@ -108,22 +116,37 @@ class _Visitor(ast.NodeVisitor):
             self._reference(node)
 
 
-def _parse(file: Path) -> ast.Module | None:
-    """The file's syntax tree, or None if it cannot be read or does not parse."""
+def _parse(
+    file: Path, project: Path, unparsed: list[UnparsedFile] | None = None
+) -> ast.Module | None:
+    """The file's syntax tree, or None, noted in `unparsed`, if it cannot be read or parsed."""
     try:
         return ast.parse(file.read_bytes(), filename=str(file))
-    except (OSError, SyntaxError, ValueError):
-        return None
+    except SyntaxError as error:
+        reason = f"line {error.lineno}: {error.msg}" if error.lineno else error.msg
+    except OSError as error:
+        reason = error.strerror or str(error)
+    except ValueError as error:
+        reason = str(error)
+    if unparsed is not None:
+        unparsed.append(UnparsedFile(file.relative_to(project), reason))
+    return None
 
 
-def find_usages(files: list[Path], roots: set[str], project: Path) -> list[Usage]:
+def find_usages(
+    files: list[Path],
+    roots: set[str],
+    project: Path,
+    unparsed: list[UnparsedFile] | None = None,
+) -> list[Usage]:
     """Usages of anything under the top-level modules `roots`, in the given files.
 
-    Files are reported relative to `project`. Files that do not parse are skipped.
+    Files are reported relative to `project`. Files that do not parse are skipped, and added
+    to `unparsed` when it is given.
     """
     usages = []
     for file in files:
-        tree = _parse(file)
+        tree = _parse(file, project, unparsed)
         if tree is None:
             continue
         visitor = _Visitor(file.relative_to(project), _bindings(tree), roots)
@@ -185,11 +208,16 @@ def _collect_imports(node: ast.AST, file: Path, optional: bool, found: list) -> 
             _collect_imports(child, file, optional, found)
 
 
-def imported_modules(files: list[Path], project: Path) -> list[ImportedModule]:
-    """Every absolute import in the given files. Files are reported relative to `project`."""
+def imported_modules(
+    files: list[Path], project: Path, unparsed: list[UnparsedFile] | None = None
+) -> list[ImportedModule]:
+    """Every absolute import in the given files. Files are reported relative to `project`.
+
+    Files that do not parse are skipped, and added to `unparsed` when it is given.
+    """
     found: list[ImportedModule] = []
     for file in files:
-        tree = _parse(file)
+        tree = _parse(file, project, unparsed)
         if tree is not None:
             _collect_imports(tree, file.relative_to(project), False, found)
     return found

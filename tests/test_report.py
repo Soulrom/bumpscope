@@ -7,7 +7,7 @@ from rich.console import Console
 from bumpscope.apidiff import Change, Parameter
 from bumpscope.impact import Impact
 from bumpscope.report import EXIT_ERROR, EXIT_FOUND, EXIT_OK, PackageResult, Report, render_text
-from bumpscope.usages import Usage
+from bumpscope.usages import UnparsedFile, Usage
 
 REMOVED = Change(
     kind="Parameter was removed",
@@ -42,6 +42,31 @@ def _render(report: Report) -> str:
     stream = io.StringIO()
     render_text(report, Console(file=stream, width=200, color_system=None))
     return stream.getvalue()
+
+
+BROKEN = UnparsedFile(Path("app/old.py"), "line 3: invalid syntax")
+
+
+def test_unparsed_files_are_listed_after_unchecked_packages():
+    assert _render(Report((NO_IMPACT, UNCHECKED), unparsed=(BROKEN,))) == (
+        "2 updates available\n"
+        "\n"
+        "COULD NOT CHECK (1)\n"
+        "  internal-sdk 2.1.0: not installed from PyPI\n"
+        "\n"
+        "FILES NOT ANALYZED (1)\n"
+        "  app/old.py: line 3: invalid syntax\n"
+        "\n"
+        "NO IMPACT FOUND (1)\n"
+        "  rich 13.7.0 -> 15.0.0\n"
+        "\n"
+        "(method calls on instances are not analyzed)\n"
+    )
+
+
+def test_unparsed_files_exit_code():
+    assert Report((NO_IMPACT,), unparsed=(BROKEN,)).exit_code() == EXIT_ERROR
+    assert Report((AFFECTED,), unparsed=(BROKEN,)).exit_code() == EXIT_FOUND
 
 
 def test_full_report_follows_the_section_order():

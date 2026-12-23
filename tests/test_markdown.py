@@ -5,8 +5,8 @@ from pathlib import Path
 
 from bumpscope.apidiff import Change
 from bumpscope.impact import Impact
-from bumpscope.report import PackageResult, Report, render_markdown
-from bumpscope.usages import Usage
+from bumpscope.report import MAX_UNPARSED, PackageResult, Report, render_markdown
+from bumpscope.usages import UnparsedFile, Usage
 
 REMOVED = "Parameter was removed"
 
@@ -51,6 +51,41 @@ def test_layout_matches_the_design():
         "\n"
         "3 packages up to date. Method calls on instances are not analyzed.\n"
     )
+
+
+def test_unparsed_files_are_listed_and_in_the_title():
+    broken = UnparsedFile(Path("app/old.py"), "line 3: invalid *syntax*")
+
+    assert render_markdown(Report((RICH, SDK), unparsed=(broken,))) == (
+        "## bumpscope: no impact found in 1 update, 1 could not be checked, 1 file not analyzed\n"
+        "\n"
+        "### Could not check\n"
+        "\n"
+        "- `internal-sdk` 2.1.0: not installed from PyPI\n"
+        "\n"
+        "### Files not analyzed\n"
+        "\n"
+        "- `app/old.py`: line 3: invalid \\*syntax\\*\n"
+        "\n"
+        "<details><summary>No impact found (1)</summary>\n"
+        "\n"
+        "rich 13.7.0 → 15.0.0\n"
+        "\n"
+        "</details>\n"
+        "\n"
+        "Method calls on instances are not analyzed.\n"
+    )
+
+
+def test_a_long_list_of_unparsed_files_is_cut():
+    broken = tuple(
+        UnparsedFile(Path(f"f{i}.py"), "line 1: invalid syntax") for i in range(MAX_UNPARSED + 3)
+    )
+
+    text = render_markdown(Report((RICH,), unparsed=broken))
+
+    assert text.count("invalid syntax") == MAX_UNPARSED
+    assert "- ...and 3 more files\n" in text
 
 
 def test_title_without_impacts_never_says_safe():

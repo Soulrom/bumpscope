@@ -74,7 +74,8 @@ Existing code to build on:
      the run: that package becomes an Unchecked package with the reason.
    - No cache. Revisit if a full run on a real project takes more than a minute.
 10. **Exit codes** (both modes): `1` if any package has an Impact; otherwise `2` if any package
-    could not be checked; otherwise `0`. An Unchecked package never ends a run with `0`.
+    could not be checked or any project file is an Unparsed file; otherwise `0`. An Unchecked
+    package or an Unparsed file never ends a run with `0`.
     Usage errors (`--from` without `PACKAGE`, no `.venv`) are `2`.
 
 ### Report
@@ -83,7 +84,8 @@ Existing code to build on:
     the v0.1 output are rewritten, not deleted. The output change is noted under
     `[Unreleased]` in `CHANGELOG.md`.
 12. **Section order**, the same for text and Markdown:
-    AFFECTS YOUR CODE → COULD NOT CHECK → NO IMPACT FOUND → up-to-date count → limitation note.
+    AFFECTS YOUR CODE → COULD NOT CHECK → FILES NOT ANALYZED → NO IMPACT FOUND → up-to-date
+    count → limitation note.
     Empty sections are left out; the limitation note is always printed.
 13. **Text layout**:
 
@@ -139,6 +141,7 @@ Existing code to build on:
     - COULD NOT CHECK is always expanded; NO IMPACT FOUND is collapsed in `<details>`.
 16. **Markdown size cap** of about 60,000 characters (GitHub PR comments allow about 65,000):
     - the title and COULD NOT CHECK are never cut;
+    - FILES NOT ANALYZED names at most 50 files;
     - NO IMPACT FOUND is trimmed first, then Impact rows from the end;
     - the report ends with "and N more";
     - cut only at whole table rows or list items, and always close `<details>`, so the

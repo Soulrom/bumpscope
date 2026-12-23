@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   collapsed. Capped at about 60,000 characters, trimming whole rows and ending with
   "and N more". stdout is written as UTF-8, so redirecting it works with any locale.
 
+- `check` lists project files it could not read or parse under FILES NOT ANALYZED, with the
+  reason. Before, they were skipped silently. Without impacts, such files make the exit code `2`.
+
 ### Changed
 
 - `check PACKAGE` prints the new report layout, which a run over many packages will share:
