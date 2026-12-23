@@ -99,7 +99,7 @@ POSITIONAL PARAMETER WAS MOVED
 
 ## Where this is going
 
-`check` covers every package your code imports, in the terminal or as Markdown. Next on the roadmap: scheduled runs and chat notifications (v0.3). A full run in the terminal looks like this:
+`check` covers every package your code imports, in the terminal or as Markdown. Next on the roadmap: a report for coding agents (v0.3), so that an agent updating a package works from what changed in the API and where your code uses it, not from memory. bumpscope itself calls no model. A full run in the terminal looks like this:
 
 ```text
 $ bumpscope check
@@ -152,8 +152,9 @@ flowchart LR
 
 - [x] **v0.1** CLI for a single package, report in the terminal
 - [x] **v0.2** Every package your code imports in one run, Markdown report ([milestone](https://github.com/Soulrom/bumpscope/milestone/1))
-- [ ] **v0.3** Scheduled runs and chat notifications
+- [ ] **v0.3** A report for coding agents: what changed, the new signatures and where your code is affected ([design](docs/design/check-v0.3.md))
 - [ ] **v0.4** Accuracy measured on real update pull requests
+- [ ] **v0.5** Scheduled runs and chat notifications
 
 ## Related projects
 

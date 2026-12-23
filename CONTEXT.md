@@ -59,3 +59,7 @@ _Avoid_: skipped file, broken file
 A Breaking change that matches a Usage, located at file and line. When no Impacts are found,
 the result is "no impact found", never "safe".
 _Avoid_: hit, match, finding, overlap
+
+**Recheck**:
+A check of one Package with the same From and To versions, run after the project's code was
+edited for the update. It names both versions, because the environment already holds the new one.
