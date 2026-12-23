@@ -90,7 +90,8 @@ The user's agent runs bumpscope and reads its output.
 
 10. **The report prints the command for a Recheck** with both versions. It is needed because,
     after the update, `.venv` holds the new version and a plain `check` says "up to date" even if
-    the code was not fixed.
+    the code was not fixed. When the project is not the current folder, the command includes
+    `--project`: without it, the wrong folder would be checked and could look clean.
 11. **A remaining Impact is not always a mistake.** Some match rules cannot see a fix: a call that
     passes a moved positional parameter in its new place still matches. The report says so for the
     kinds this applies to.

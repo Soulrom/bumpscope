@@ -73,6 +73,36 @@ Exit codes, for scripts and CI: `0` nothing found, `1` impacts found, `2` a pack
 
 The step fails when impacts are found (exit code `1`) or a package or file could not be checked (`2`). Add `continue-on-error: true` to report without failing the job.
 
+#### Report for coding agents
+
+`--format agent` prints the report for a coding agent, such as Claude Code, so that it works from what changed in the API and where your code uses it, not from memory:
+
+```bash
+uvx bumpscope check --format agent
+```
+
+Real output, with the signature shortened here:
+
+```text
+bumpscope: 1 of 1 update affects this code
+
+## httpx 0.24.1 -> 0.28.0
+
+httpx.Client(proxies): parameter was removed
+  added parameters: proxy: ProxyTypes | None = None
+  new signature: httpx.Client(*, auth: AuthTypes | None = None, ..., trust_env: bool = True)
+  used in:
+    app/client.py:5: client = httpx.Client(proxies=PROXIES)
+
+recheck after editing: bumpscope check httpx --from 0.24.1 --to 0.28.0
+
+## Not checked
+
+Method calls on instances are not analyzed, so run the project's tests as well.
+```
+
+It states facts and never suggests a fix. The recheck command names both versions, because after the update a plain `check` only sees that the package is up to date. The report is capped at about 25,000 characters and says what it left out; what was not checked is always listed in full. bumpscope itself calls no model.
+
 ### `diff`: every breaking change between two versions
 
 `bumpscope diff` shows the breaking API changes between two versions of a package. It downloads both versions from PyPI and compares them statically, without installing or running them.
@@ -102,7 +132,7 @@ POSITIONAL PARAMETER WAS MOVED
 
 ## Where this is going
 
-`check` covers every package your code imports, in the terminal or as Markdown. Next on the roadmap: a report for coding agents (v0.3), so that an agent updating a package works from what changed in the API and where your code uses it, not from memory. bumpscope itself calls no model. A full run in the terminal looks like this:
+`check` covers every package your code imports, in the terminal, as Markdown or for a coding agent. Next on the roadmap: measuring whether the agent report helps on real updates. A full run in the terminal looks like this:
 
 ```text
 $ bumpscope check

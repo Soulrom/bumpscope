@@ -22,6 +22,7 @@ from bumpscope.report import (
     count,
     is_update,
     print_groups,
+    render_agent,
     render_markdown,
     render_text,
     same_version,
@@ -42,10 +43,11 @@ Scan = Callable[[set[str]], list[usages.Usage]]
 class Format(StrEnum):
     TEXT = "text"
     MARKDOWN = "markdown"
+    AGENT = "agent"
 
 
 class _NoStatus:
-    """Stands in for a spinner when there must be none, e.g. for a Markdown report."""
+    """Stands in for a spinner when there must be none: only the text report has one."""
 
     def __enter__(self) -> "_NoStatus":
         return self
@@ -252,7 +254,10 @@ def check(
     ] = None,
     output_format: Annotated[
         Format,
-        typer.Option("--format", help="text for the terminal, markdown for CI and PR comments."),
+        typer.Option(
+            "--format",
+            help="text for the terminal, markdown for CI and PR comments, agent for coding agents.",
+        ),
     ] = Format.TEXT,
 ) -> None:
     """Show which breaking changes in your package updates affect your code."""
@@ -261,11 +266,12 @@ def check(
 
     project_dir = project_dir.resolve()
     markdown = output_format is Format.MARKDOWN
+    progress = output_format is Format.TEXT
     try:
         if package is None:
-            report = _check_all(project_dir, progress=not markdown)
+            report = _check_all(project_dir, progress)
         else:
-            report = _check_one(package, project_dir, from_version, to_version, not markdown)
+            report = _check_one(package, project_dir, from_version, to_version, progress)
     except project.ProjectError as error:
         if markdown:
             # CI posts stdout as is: say what went wrong rather than post an empty comment.
@@ -274,6 +280,9 @@ def check(
 
     if markdown:
         _write_utf8(render_markdown(report))
+    elif output_format is Format.AGENT:
+        elsewhere = project_dir != Path.cwd().resolve()
+        _write_utf8(render_agent(report, project_dir.as_posix() if elsewhere else None))
     else:
         render_text(report, console)
     raise typer.Exit(code=report.exit_code())

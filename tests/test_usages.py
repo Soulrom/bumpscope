@@ -258,6 +258,17 @@ def test_arguments_that_do_not_reach_the_packages_class(tmp_path, source):
     assert _inits(tmp_path, source) == []
 
 
+def test_usage_keeps_its_source_line(tmp_path):
+    # A form feed is not a line break for Python, and the file has its own encoding.
+    code = "# coding: cp1251\r\nimport httpx\r\n\x0c\r\nif 1:\r\n    httpx.get('\u0457')\r\n"
+    file = tmp_path / "app.py"
+    file.write_bytes(code.encode("cp1251"))
+
+    usages = find_usages([file], {"httpx"}, tmp_path)
+
+    assert [(u.line, u.source) for u in usages] == [(2, "import httpx"), (5, "httpx.get('\u0457')")]
+
+
 def _guessed(tmp_path: Path, source: str, roots: set[str] | None = None) -> list[tuple]:
     """Usages through a wildcard import: the path, the line, and the wildcard's module."""
     return [(u.path, u.line, u.wildcard) for u in _usages(tmp_path, source, roots) if u.wildcard]
