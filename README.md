@@ -1,18 +1,18 @@
 <div align="center">
 
-<img src="assets/banner.png" alt="bumpscope" width="100%">
+<img src="https://raw.githubusercontent.com/Soulrom/bumpscope/main/assets/banner.png" alt="bumpscope" width="100%">
 
 **See which dependency updates actually affect your Python code, before you upgrade.**
 
 [![CI](https://github.com/Soulrom/bumpscope/actions/workflows/ci.yml/badge.svg)](https://github.com/Soulrom/bumpscope/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](pyproject.toml)
-[![Status](https://img.shields.io/badge/status-early%20development-orange.svg)](#roadmap)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Soulrom/bumpscope/blob/main/LICENSE)
+[![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://github.com/Soulrom/bumpscope/blob/main/pyproject.toml)
+[![Status](https://img.shields.io/badge/status-early%20development-orange.svg)](https://github.com/Soulrom/bumpscope#roadmap)
 
 </div>
 
 > [!WARNING]
-> This project is in early development, and `check` has [known limitations](#limitations). Follow the [roadmap](#roadmap) for progress.
+> This project is in early development, and `check` has [known limitations](https://github.com/Soulrom/bumpscope#limitations). Follow the [roadmap](https://github.com/Soulrom/bumpscope#roadmap) for progress.
 
 ## Why
 
@@ -24,22 +24,25 @@ So you either read every changelog, or you upgrade and hope the tests catch it.
 
 ## What works today
 
+Run it in your project's folder, without installing anything, with [uv](https://docs.astral.sh/uv/):
+
 ```bash
-git clone https://github.com/Soulrom/bumpscope.git
-cd bumpscope
-uv sync
+uvx bumpscope check
 ```
+
+Or install it as a command, with `uv tool install bumpscope` or `pipx install bumpscope`. It needs Python 3.12 or newer, and does not have to be installed in your project's `.venv`.
 
 ### `check`: what an update breaks in your code
 
 `bumpscope check` finds the packages your code imports, reads the versions installed in your project's `.venv`, compares each with its latest release on PyPI, and reports the places in your code that the breaking changes touch. Packages are checked in parallel.
 
 ```bash
-uv run bumpscope check --project path/to/your/project        # every imported package
-uv run bumpscope check httpx --project path/to/your/project  # one package
+bumpscope check                                # every imported package
+bumpscope check httpx                          # one package
+bumpscope check --project path/to/your/project # a project in another folder
 ```
 
-Which packages are checked is decided by your imports, not by your dependency files: a package your code never imports cannot break it. Packages installed from git, a URL or a local path are not compared against PyPI and are listed under COULD NOT CHECK. See [ADR 0001](docs/adr/0001-check-imported-packages.md).
+Which packages are checked is decided by your imports, not by your dependency files: a package your code never imports cannot break it. Packages installed from git, a URL or a local path are not compared against PyPI and are listed under COULD NOT CHECK. See [ADR 0001](https://github.com/Soulrom/bumpscope/blob/main/docs/adr/0001-check-imported-packages.md).
 
 Real output, for a project that calls `httpx.Client(proxies=...)`:
 
@@ -54,7 +57,7 @@ AFFECTS YOUR CODE (1)
 (method calls on instances are not analyzed)
 ```
 
-Use `--from` and `--to` with a package name to choose its versions yourself, for example when the project has no `.venv`. When nothing matches, `check` lists the package under NO IMPACT FOUND, never says that the update is safe: see [limitations](#limitations). A package that cannot be compared, for example because the version is missing on PyPI or the download fails, is listed under COULD NOT CHECK with the reason. Files of your project that cannot be parsed are listed under FILES NOT ANALYZED. bumpscope parses your code with the Python it runs on, so run it on a version at least as new as your project's.
+Use `--from` and `--to` with a package name to choose its versions yourself, for example when the project has no `.venv`. When nothing matches, `check` lists the package under NO IMPACT FOUND, never says that the update is safe: see [limitations](https://github.com/Soulrom/bumpscope#limitations). A package that cannot be compared, for example because the version is missing on PyPI or the download fails, is listed under COULD NOT CHECK with the reason. Files of your project that cannot be parsed are listed under FILES NOT ANALYZED. bumpscope parses your code with the Python it runs on, so run it on a version at least as new as your project's, for example `uvx --python 3.13 bumpscope check`.
 
 The report goes to stdout; progress and errors go to stderr, so `bumpscope check httpx > report.txt` captures only the report.
 
@@ -65,7 +68,7 @@ Exit codes, for scripts and CI: `0` nothing found, `1` impacts found, `2` a pack
 `--format markdown` prints the report as Markdown, for a GitHub Actions job summary or a pull request comment: one table per affected package, COULD NOT CHECK expanded, NO IMPACT FOUND collapsed. It is capped at about 60,000 characters, the longest lists are trimmed first and end with "and N more".
 
 ```yaml
-- run: uv run bumpscope check --format markdown >> "$GITHUB_STEP_SUMMARY"
+- run: uvx bumpscope check --format markdown >> "$GITHUB_STEP_SUMMARY"
 ```
 
 The step fails when impacts are found (exit code `1`) or a package or file could not be checked (`2`). Add `continue-on-error: true` to report without failing the job.
@@ -75,7 +78,7 @@ The step fails when impacts are found (exit code `1`) or a package or file could
 `bumpscope diff` shows the breaking API changes between two versions of a package. It downloads both versions from PyPI and compares them statically, without installing or running them.
 
 ```bash
-uv run bumpscope diff httpx 0.24.1 0.28.0
+bumpscope diff httpx 0.24.1 0.28.0
 ```
 
 Real output, shortened:
@@ -121,7 +124,7 @@ NO IMPACT FOUND (12)
 (method calls on instances are not analyzed)
 ```
 
-The full design is in [`docs/design/check-v0.2.md`](docs/design/check-v0.2.md).
+The full design is in [`docs/design/check-v0.2.md`](https://github.com/Soulrom/bumpscope/blob/main/docs/design/check-v0.2.md).
 
 ## How it works
 
@@ -158,7 +161,7 @@ flowchart LR
 
 - [x] **v0.1** CLI for a single package, report in the terminal
 - [x] **v0.2** Every package your code imports in one run, Markdown report ([milestone](https://github.com/Soulrom/bumpscope/milestone/1))
-- [ ] **v0.3** A report for coding agents: what changed, the new signatures and where your code is affected ([design](docs/design/check-v0.3.md))
+- [ ] **v0.3** A report for coding agents: what changed, the new signatures and where your code is affected ([design](https://github.com/Soulrom/bumpscope/blob/main/docs/design/check-v0.3.md))
 - [ ] **v0.4** Accuracy measured on real update pull requests
 - [ ] **v0.5** Scheduled runs and chat notifications
 
@@ -175,6 +178,9 @@ Issues and pull requests are welcome. For larger changes, please open an issue f
 Before opening a pull request, run the same checks as CI:
 
 ```bash
+git clone https://github.com/Soulrom/bumpscope.git
+cd bumpscope
+uv sync
 uv run ruff check .
 uv run ruff format --check .
 uv run pytest
@@ -182,8 +188,8 @@ uv run pytest
 
 Tests run offline by default. Tests that download real packages from PyPI are marked `network`. Run them with `uv run pytest -m network`.
 
-The domain terms are defined in [`CONTEXT.md`](CONTEXT.md), and the design of `check` is in [`docs/design/check-v0.2.md`](docs/design/check-v0.2.md), which builds on [`check-v0.1.md`](docs/design/check-v0.1.md).
+The domain terms are defined in [`CONTEXT.md`](https://github.com/Soulrom/bumpscope/blob/main/CONTEXT.md), and the design of `check` is in [`docs/design/check-v0.2.md`](https://github.com/Soulrom/bumpscope/blob/main/docs/design/check-v0.2.md), which builds on [`check-v0.1.md`](https://github.com/Soulrom/bumpscope/blob/main/docs/design/check-v0.1.md).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/Soulrom/bumpscope/blob/main/LICENSE)

@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   then `K(proxies=...)`. The name must be assigned only once.
 - `check` follows subclasses in the same file: `super().__init__(proxies=...)`, and calls of a
   subclass that has no `__init__` of its own.
+- bumpscope is published on PyPI: `uvx bumpscope check` runs it without cloning the repository.
 
 ### Fixed
 

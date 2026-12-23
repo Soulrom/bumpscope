@@ -6,7 +6,21 @@ readme = "README.md"
 authors = [
     { name = "Soulrom" }
 ]
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
+keywords = ["dependencies", "breaking-changes", "upgrade", "static-analysis", "cli"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+]
 dependencies = [
     "griffe>=2.3.0",
     "httpx>=0.28.1",
@@ -14,6 +28,11 @@ dependencies = [
     "rich>=15.0.0",
     "typer>=0.27.2",
 ]
+
+[project.urls]
+Repository = "https://github.com/Soulrom/bumpscope"
+Issues = "https://github.com/Soulrom/bumpscope/issues"
+Changelog = "https://github.com/Soulrom/bumpscope/blob/main/CHANGELOG.md"
 
 [project.scripts]
 bumpscope = "bumpscope.cli:app"
