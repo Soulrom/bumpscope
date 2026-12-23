@@ -44,6 +44,14 @@ class Change:
     definition_path: str
     parameter: Parameter | None = None
     details: str = ""
+    # What the API looks like in the new version. For a function, method or class call that still
+    # exists: the signature without the name, as in `(url, *, proxy=None)`, and the parameters the
+    # old version did not have.
+    signature: str = ""
+    added_parameters: tuple[str, ...] = ()
+    # For a removed object: public paths that are new in the same module or class. All of them: a
+    # report that shows fewer has to say how many it left out.
+    added_names: tuple[str, ...] = ()
 
     def labels(self) -> list[str]:
         """How the change is shown: one label per public path, `__init__` as the class call."""
@@ -119,6 +127,91 @@ def _parameter(old: object, new: object) -> Parameter | None:
     )
 
 
+def _find(modules: griffe.ModulesCollection, path: str) -> Object | Alias | None:
+    try:
+        found = modules[path]
+        # An alias to something outside the package only fails when it is used.
+        return found.final_target if found.is_alias else found
+    except (KeyError, griffe.AliasResolutionError, griffe.CyclicAliasError):
+        return None
+
+
+def _callable(obj: Object | Alias | None) -> griffe.Function | None:
+    """The function that a call of the object runs: itself, or `__init__` of a class."""
+    if obj is not None and obj.is_class:
+        # It may be inherited, which `_find` follows.
+        obj = _find(obj.modules_collection, f"{obj.path}.__init__")
+    return obj if isinstance(obj, griffe.Function) else None
+
+
+def _signature(function: griffe.Function) -> str:
+    name = "f"
+    text = function.signature(name=name, return_type=function.name != "__init__")
+    text = text.removeprefix(name)
+    # griffe leaves out `self`, but not the `/` of `(self, /, x)`.
+    for slash, fixed in (("(/, ", "("), ("(/)", "()")):
+        if text.startswith(slash):
+            return fixed + text.removeprefix(slash)
+    return text
+
+
+def _parameter_text(parameter: griffe.Parameter) -> str:
+    stars = {
+        griffe.ParameterKind.var_positional: "*",
+        griffe.ParameterKind.var_keyword: "**",
+    }.get(parameter.kind, "")
+    text = stars + parameter.name
+    if parameter.annotation is not None:
+        text += f": {parameter.annotation}"
+    if parameter.default is not None and not stars:
+        text += f"{' = ' if parameter.annotation is not None else '='}{parameter.default}"
+    return text
+
+
+def _added_parameters(
+    function: griffe.Function, paths: Iterable[str], old_modules: griffe.ModulesCollection
+) -> tuple[str, ...]:
+    # Looked up by every path: the definition may have moved while a re-export stayed.
+    for path in paths:
+        old = _callable(_find(old_modules, path))
+        if old is not None:
+            names = {parameter.name for parameter in old.parameters}
+            return tuple(_parameter_text(p) for p in function.parameters if p.name not in names)
+    return ()
+
+
+def _public_members(obj: Object | Alias) -> set[str]:
+    package = obj.path.split(".", 1)[0]
+    return {
+        name
+        for name, member in obj.all_members.items()
+        if name.isidentifier()
+        and not name.startswith("_")
+        and (
+            name in map(str, obj.exports)
+            if obj.is_module and obj.exports is not None
+            # `import os` in a module does not make `os` a part of the package.
+            else not member.is_alias or member.target_path.split(".", 1)[0] == package
+        )
+    }
+
+
+def _added_names(
+    paths: Iterable[str],
+    old_modules: griffe.ModulesCollection,
+    new_modules: griffe.ModulesCollection,
+) -> tuple[str, ...]:
+    added: dict[str, str] = {}
+    parents = {path.rpartition(".")[0] for path in paths}
+    # The shortest path is the one to import from, so it names what several of them offer.
+    for parent in sorted(parents, key=lambda path: (path.count("."), path)):
+        old, new = _find(old_modules, parent), _find(new_modules, parent)
+        if old is not None and new is not None:
+            for name in _public_members(new) - _public_members(old):
+                added.setdefault(name, f"{parent}.{name}")
+    return tuple(sorted(added.values()))
+
+
 def _lost_bases(breakage: griffe.Breakage) -> list[str]:
     """The bases a class really lost: none when `(str, Enum)` became `(StrEnum)`.
 
@@ -136,14 +229,15 @@ def _lost_bases(breakage: griffe.Breakage) -> list[str]:
     ]
 
 
-def _explain_all(breakages: Iterable[griffe.Breakage]) -> list[Change]:
+def _explain_all(old: Object | Alias, new: Object | Alias) -> list[Change]:
+    """The breaking changes between two versions of a module."""
     changes = []
     lost: dict[str, tuple[Object | Alias, list[str]]] = {}
-    for breakage in breakages:
+    for breakage in griffe.find_breaking_changes(old, new):
         if breakage.kind is griffe.BreakageKind.CLASS_REMOVED_BASE:
             lost.setdefault(breakage.obj.path, (breakage.obj, []))[1].extend(_lost_bases(breakage))
         else:
-            changes.append(_explain(breakage))
+            changes.append(_explain(breakage, old.modules_collection, new.modules_collection))
     # One Change per class, however many bases it lost.
     changes.extend(
         Change(
@@ -158,7 +252,11 @@ def _explain_all(breakages: Iterable[griffe.Breakage]) -> list[Change]:
     return changes
 
 
-def _explain(breakage: griffe.Breakage) -> Change:
+def _explain(
+    breakage: griffe.Breakage,
+    old_modules: griffe.ModulesCollection,
+    new_modules: griffe.ModulesCollection,
+) -> Change:
     old, new = breakage.old_value, breakage.new_value
     obj = breakage.obj
     parameter = _parameter(old, new)
@@ -166,12 +264,23 @@ def _explain(breakage: griffe.Breakage) -> Change:
     details = ""
     if parameter is None and old is not None and new is not None:
         details = f"{_shorten(old)} -> {_shorten(new)}"
+
+    public_paths = _public_paths(obj)
+    signature, added_parameters, added_names = "", (), ()
+    if breakage.kind is griffe.BreakageKind.OBJECT_REMOVED:
+        added_names = _added_names(public_paths, old_modules, new_modules)
+    elif function := _callable(obj):
+        signature = _signature(function)
+        added_parameters = _added_parameters(function, [*public_paths, obj.path], old_modules)
     return Change(
         kind=breakage.kind.value,
-        public_paths=_public_paths(obj),
+        public_paths=public_paths,
         definition_path=obj.path,
         parameter=parameter,
         details=details,
+        signature=signature,
+        added_parameters=added_parameters,
+        added_names=added_names,
     )
 
 
@@ -212,8 +321,7 @@ def diff(package: str, old_version: str, new_version: str) -> list[Change]:
                     Change(kind=MODULE_REMOVED, public_paths=(module,), definition_path=module)
                 )
                 continue
-            breakages = griffe.find_breaking_changes(_load(module, old_dir), _load(module, new_dir))
-            changes.extend(_explain_all(breakages))
+            changes.extend(_explain_all(_load(module, old_dir), _load(module, new_dir)))
 
     changes = [c for c in changes if c.definition_path.rsplit(".", 1)[-1] not in IGNORED_NAMES]
     return sorted(set(changes), key=lambda change: (change.kind, change.labels()))

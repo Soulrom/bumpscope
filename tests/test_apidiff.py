@@ -17,8 +17,141 @@ def test_removed_parameter(publish):
             public_paths=("demo.get",),
             definition_path="demo.get",
             parameter=Parameter(name="proxies", index=1, kind=ParameterKind.positional_or_keyword),
+            signature="(url)",
         )
     ]
+
+
+def _diff(publish, old: str, new: str) -> list[Change]:
+    publish("1.0", {"demo/__init__.py": old})
+    publish("2.0", {"demo/__init__.py": new})
+    return apidiff.diff("demo", "1.0", "2.0")
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "signature", "added"),
+    [
+        (
+            "def get(url, proxies=None): ...\n",
+            "def get(url: str, *, proxy: str | None = None) -> bytes: ...\n",
+            "(url: str, *, proxy: str | None = None) -> bytes",
+            ("proxy: str | None = None",),
+        ),
+        # A class call: no `self`, no return type.
+        (
+            "class Client:\n    def __init__(self, proxies=None) -> None: ...\n",
+            "class Client:\n    def __init__(self, proxy=None, **options) -> None: ...\n",
+            "(proxy=None, **options)",
+            ("proxy=None", "**options"),
+        ),
+        (
+            "class Client:\n    def send(self, proxies=None): ...\n",
+            "class Client:\n    def send(self, *args): ...\n",
+            "(*args)",
+            ("*args",),
+        ),
+        # `self` is not shown, so its `/` must not be either.
+        (
+            "class Client:\n    def __init__(self, /, x, proxies): ...\n",
+            "class Client:\n    def __init__(self, /, x): ...\n",
+            "(x)",
+            (),
+        ),
+        (
+            "class Client:\n    def __init__(self, x, /, proxies): ...\n",
+            "class Client:\n    def __init__(self, x, /): ...\n",
+            "(x, /)",
+            (),
+        ),
+        ("def get(url): ...\n", "def get(url, key): ...\n", "(url, key)", ("key",)),
+    ],
+)
+def test_new_signature_and_added_parameters(publish, old, new, signature, added):
+    [change] = _diff(publish, old, new)
+
+    assert (change.signature, change.added_parameters, change.added_names) == (signature, added, ())
+
+
+def test_signature_of_a_class_that_inherits_its_init(publish):
+    [change] = _diff(
+        publish,
+        "class Base:\n    def __init__(self, url): ...\ndef Client(url): ...\n",
+        "class Base:\n    def __init__(self, url): ...\nclass Client(Base): ...\n",
+    )
+
+    assert change.kind == "Public object points to a different kind of object"
+    assert change.signature == "(url)"
+
+
+def test_added_parameters_when_the_definition_moved(publish):
+    publish(
+        "1.0",
+        {
+            "demo/__init__.py": "from demo._a import get\n\n__all__ = ['get']\n",
+            "demo/_a.py": "def get(url, proxies=None): ...\n",
+        },
+    )
+    publish(
+        "2.0",
+        {
+            "demo/__init__.py": "from demo._b import get\n\n__all__ = ['get']\n",
+            "demo/_b.py": "def get(url, proxy=None): ...\n",
+        },
+    )
+
+    [change] = [c for c in apidiff.diff("demo", "1.0", "2.0") if c.parameter]
+
+    assert (change.signature, change.added_parameters) == ("(url, proxy=None)", ("proxy=None",))
+
+
+def test_removed_object_lists_the_public_names_added_next_to_it(publish):
+    [change] = _diff(
+        publish,
+        "def get(): ...\ndef kept(): ...\n",
+        "import os\nfrom json import dumps\n"
+        "def kept(): ...\ndef send(): ...\ndef fetch(): ...\ndef _private(): ...\n",
+    )
+
+    assert change.kind == "Public object was removed"
+    assert change.added_names == ("demo.fetch", "demo.send")
+    assert (change.signature, change.added_parameters) == ("", ())
+
+
+def test_removed_method_lists_the_names_added_to_its_class(publish):
+    [change] = _diff(
+        publish,
+        "class Base:\n    def close(self): ...\n"
+        "class Client(Base):\n    def get(self): ...\n    def close(self): ...\n",
+        "class Base:\n    def close(self): ...\n"
+        "class Client(Base):\n    def fetch(self): ...\n    def close(self): ...\n"
+        "def other(): ...\n",
+    )
+
+    assert change.labels() == ["demo.Client.get"]
+    assert change.added_names == ("demo.Client.fetch",)
+
+
+def test_added_names_are_named_by_their_public_path(publish):
+    publish(
+        "1.0",
+        {
+            "demo/__init__.py": "from demo._impl import get\n\n__all__ = ['get']\n",
+            "demo/_impl.py": "def get(): ...\n",
+        },
+    )
+    publish(
+        "2.0",
+        {
+            "demo/__init__.py": "from demo._impl import fetch, helper\n\n__all__ = ['fetch']\n",
+            "demo/_impl.py": "def fetch(): ...\ndef helper(): ...\n",
+        },
+    )
+
+    changes = apidiff.diff("demo", "1.0", "2.0")
+
+    assert changes
+    # `helper` is imported into `demo` but not listed in `__all__`.
+    assert {change.added_names for change in changes} == {("demo.fetch",)}
 
 
 def test_change_is_named_by_its_public_paths(publish):
