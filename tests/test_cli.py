@@ -261,6 +261,30 @@ def test_check_reports_files_that_do_not_parse(publish, make_project):
     assert "FILES NOT ANALYZED (1)\n  old.py: line 1: " in result.stdout
 
 
+def test_check_finds_names_from_a_wildcard_import(publish, make_project):
+    publish("1.0", {"demo/__init__.py": "def get(url, proxies=None): ...\n"})
+    publish("2.0", {"demo/__init__.py": "def get(url): ...\n"})
+    root = make_project(
+        {"app.py": "from demo import *\n\nprint(get('u', proxies=1))\n"}, installed={"demo": "1.0"}
+    )
+
+    result = runner.invoke(app, ["check", "demo", "--project", str(root)])
+
+    assert result.exit_code == 1
+    assert "      app.py:3  demo.get(proxies)\n" in result.stdout
+
+
+def test_check_wildcard_import_of_a_removed_module_is_one_impact(publish, make_project):
+    # `print` and `x` might come from `extra`, but only the import itself is known to break.
+    publish("1.0", {"demo/__init__.py": "", "extra.py": "x = 1\n"})
+    publish("2.0", {"demo/__init__.py": ""})
+    root = make_project({"app.py": "from extra import *\nprint(x)\n"}, installed={"demo": "1.0"})
+
+    result = runner.invoke(app, ["check", "demo", "--project", str(root)])
+
+    assert "MODULE WAS REMOVED\n      app.py:1  extra\n\n" in result.stdout
+
+
 def test_check_explicit_to_can_be_older(publish, make_project):
     # The same change as an update from 1.0 to 2.0, the other way round.
     publish("2.0", OLD)

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `check` finds names that come from a wildcard import: `from httpx import *`, then
+  `Client(proxies=...)`.
+
 ### Fixed
 
 - `diff` no longer lists paths that go through a package's import of itself, such as

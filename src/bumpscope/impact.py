@@ -67,6 +67,10 @@ def _affects(change: Change, usage: Usage) -> bool:
 def _match(change: Change, usage: Usage) -> str | None:
     """Return the changed path the usage refers to, or None."""
     for target in change.targets():
+        # A name guessed from `from demo import *` says nothing about `demo` itself: if `demo` was
+        # removed, the import is the Impact, not every name in the file.
+        if usage.wildcard and not target.startswith(usage.wildcard + "."):
+            continue
         if usage.path == target:
             return target
         # Using `demo.Client.send` also uses `demo.Client`, so it counts if `Client` was removed.

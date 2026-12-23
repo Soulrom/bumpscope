@@ -96,6 +96,65 @@ def test_files_that_do_not_parse_are_skipped_and_reported(tmp_path):
     assert unparsed == [bad]
 
 
+def _guessed(tmp_path: Path, source: str, roots: set[str] | None = None) -> list[tuple]:
+    """Usages through a wildcard import: the path, the line, and the wildcard's module."""
+    return [(u.path, u.line, u.wildcard) for u in _usages(tmp_path, source, roots) if u.wildcard]
+
+
+def test_names_from_a_wildcard_import(tmp_path):
+    source = "from httpx import *\nClient(proxies=1)\ncodes.OK\n"
+
+    usages = _usages(tmp_path, source)
+
+    assert usages == [
+        Usage("httpx", Path("app.py"), 1),
+        Usage(
+            "httpx.Client", Path("app.py"), 2, "call", 0, frozenset({"proxies"}), wildcard="httpx"
+        ),
+        Usage("httpx.codes.OK", Path("app.py"), 3, wildcard="httpx"),
+    ]
+
+
+def test_a_name_can_come_from_any_wildcard_import(tmp_path):
+    source = "from httpx import *\nfrom rich.console import *\nfrom other import *\nget\n"
+
+    assert _guessed(tmp_path, source, {"httpx", "rich"}) == [
+        ("httpx.get", 4, "httpx"),
+        ("rich.console.get", 4, "rich.console"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from rich import get\nget()\n",
+        "from .local import get\nget()\n",
+        "import get\nget()\n",
+        "def get(): ...\nget()\n",
+        "class get: ...\nget()\n",
+        "get = 1\nget\n",
+        "for get in []: get\n",
+        "def f(get): return get\n",
+        "def f(*get): return lambda: get\n",
+        "def f():\n    get = 1\n    return get\n",
+        "f = lambda get: get\n",
+        "[get for get in []]\n",
+        "try: ...\nexcept () as get: get\n",
+        "match 1:\n    case get: get\n",
+        # A wildcard import leaves out private names.
+        "_get()\n",
+    ],
+)
+def test_names_the_file_binds_do_not_come_from_a_wildcard_import(tmp_path, source):
+    assert _guessed(tmp_path, "from httpx import *\n" + source) == []
+
+
+def test_a_local_name_hides_the_wildcard_import_only_in_its_scope(tmp_path):
+    source = "from httpx import *\ndef f(get):\n    get()\nget()\n"
+
+    assert _guessed(tmp_path, source) == [("httpx.get", 4, "httpx")]
+
+
 def _imported(tmp_path: Path, source: str) -> list[tuple[str, int, bool]]:
     file = tmp_path / "app.py"
     file.write_text(source, encoding="utf-8")

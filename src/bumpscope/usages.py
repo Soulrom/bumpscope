@@ -16,6 +16,9 @@ class Usage:
     # `f(*args)` or `f(**kwargs)`: the call might pass any parameter.
     unpacks_args: bool = False
     unpacks_kwargs: bool = False
+    # Set when the name may come from `from <wildcard> import *`. That is a guess: which names
+    # the import brings in is not known here, so only a change to that very name confirms it.
+    wildcard: str | None = None
 
 
 @dataclass(frozen=True)
@@ -48,25 +51,90 @@ def _bindings(tree: ast.Module) -> dict[str, str]:
     return bindings
 
 
+_Function = ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda
+_Comprehension = ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
+_Scope = _Function | ast.ClassDef | _Comprehension
+
+
+def _bound_names(scope: ast.Module | _Scope) -> set[str]:
+    """The names bound directly in a scope: assignments, parameters, imports, definitions."""
+    names = set()
+    nodes = list(ast.iter_child_nodes(scope))
+    while nodes:
+        node = nodes.pop()
+        match node:
+            case ast.Name(id=name, ctx=ast.Store()) | ast.arg(arg=name):
+                names.add(name)
+            case ast.alias(name=name, asname=asname):
+                names.add(asname or name.split(".", 1)[0])
+            case ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name):
+                names.add(name)
+            case ast.ClassDef(name=name):
+                names.add(name)
+            case (
+                ast.ExceptHandler(name=str(name))
+                | ast.MatchAs(name=str(name))
+                | ast.MatchStar(name=str(name))
+                | ast.MatchMapping(rest=str(name))
+            ):
+                names.add(name)
+        # What is bound inside a nested scope stays there.
+        if not isinstance(node, _Scope):
+            nodes.extend(ast.iter_child_nodes(node))
+    return names
+
+
 class _Visitor(ast.NodeVisitor):
-    def __init__(self, file: Path, bindings: dict[str, str], roots: set[str]) -> None:
+    def __init__(self, file: Path, tree: ast.Module, roots: set[str]) -> None:
         self.file = file
-        self.bindings = bindings
+        self.bindings = _bindings(tree)
         self.roots = roots
         self.usages: list[Usage] = []
+        # Modules of the wanted `from module import *`, in order and without repeats.
+        self.wildcards = list(
+            dict.fromkeys(
+                node.module
+                for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom)
+                and node.level == 0
+                and node.module
+                and self._wanted(node.module)
+                and any(alias.name == "*" for alias in node.names)
+            )
+        )
+        # Names bound in the scopes around the current node, only needed for wildcard imports.
+        self.scopes = [_bound_names(tree)] if self.wildcards else []
+
+    def visit(self, node: ast.AST) -> None:
+        if self.wildcards and isinstance(node, _Scope):
+            self.scopes.append(_bound_names(node))
+            super().visit(node)
+            self.scopes.pop()
+        else:
+            super().visit(node)
 
     def _wanted(self, path: str) -> bool:
         return path.split(".", 1)[0] in self.roots
 
-    def _resolve(self, node: ast.expr) -> str | None:
-        """`h.Client` with `import httpx as h` resolves to `httpx.Client`."""
+    def _resolve(self, node: ast.expr) -> list[tuple[str, str | None]]:
+        """The wanted paths `node` can stand for, each with the wildcard import it is a guess from.
+
+        `h.Client` with `import httpx as h` is `httpx.Client`. With `from httpx import *`, a name
+        that nothing else in the file explains may be one of httpx's.
+        """
         attributes = []
         while isinstance(node, ast.Attribute):
             attributes.append(node.attr)
             node = node.value
-        if not isinstance(node, ast.Name) or node.id not in self.bindings:
-            return None
-        return ".".join([self.bindings[node.id], *reversed(attributes)])
+        if not isinstance(node, ast.Name):
+            return []
+        rest = [node.id, *reversed(attributes)]
+        if node.id in self.bindings:
+            path = ".".join([self.bindings[node.id], *rest[1:]])
+            return [(path, None)] if self._wanted(path) else []
+        if node.id.startswith("_") or any(node.id in names for names in self.scopes):
+            return []
+        return [(".".join([module, *rest]), module) for module in self.wildcards]
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
@@ -81,11 +149,11 @@ class _Visitor(ast.NodeVisitor):
             self.usages.append(Usage(path, self.file, node.lineno))
 
     def visit_Call(self, node: ast.Call) -> None:
-        path = self._resolve(node.func)
-        if path is None or not self._wanted(path):
+        paths = self._resolve(node.func)
+        if not paths:
             self.generic_visit(node)
             return
-        self.usages.append(
+        self.usages.extend(
             Usage(
                 path,
                 self.file,
@@ -95,18 +163,21 @@ class _Visitor(ast.NodeVisitor):
                 keywords=frozenset(k.arg for k in node.keywords if k.arg is not None),
                 unpacks_args=any(isinstance(a, ast.Starred) for a in node.args),
                 unpacks_kwargs=any(k.arg is None for k in node.keywords),
+                wildcard=wildcard,
             )
+            for path, wildcard in paths
         )
         # The callee is recorded; its arguments may hold more usages.
         for child in [*node.args, *node.keywords]:
             self.visit(child)
 
     def _reference(self, node: ast.expr) -> None:
-        path = self._resolve(node)
-        if path is not None and self._wanted(path):
-            self.usages.append(Usage(path, self.file, node.lineno))
-        else:
+        paths = self._resolve(node)
+        if not paths:
             self.generic_visit(node)
+        self.usages.extend(
+            Usage(path, self.file, node.lineno, wildcard=wildcard) for path, wildcard in paths
+        )
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
         self._reference(node)
@@ -149,7 +220,7 @@ def find_usages(
         tree = _parse(file, project, unparsed)
         if tree is None:
             continue
-        visitor = _Visitor(file.relative_to(project), _bindings(tree), roots)
+        visitor = _Visitor(file.relative_to(project), tree, roots)
         visitor.visit(tree)
         usages.extend(visitor.usages)
     return usages
