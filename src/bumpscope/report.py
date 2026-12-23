@@ -8,7 +8,8 @@ from packaging.version import InvalidVersion, Version
 from rich.console import Console
 from rich.markup import escape
 
-from bumpscope.impact import Impact
+from bumpscope.apidiff import Change
+from bumpscope.impact import Impact, can_outlive_fix
 from bumpscope.usages import UnparsedFile
 
 # Shared by all commands: 0 nothing found, 1 something found, 2 error.
@@ -132,7 +133,15 @@ def print_groups(
 
 
 def _versions(result: PackageResult) -> str:
-    return escape(f"{result.package} {result.from_version} -> {result.to_version}")
+    return f"{result.package} {result.from_version} -> {result.to_version}"
+
+
+def _unchecked_name(result: PackageResult) -> str:
+    """The package with the versions that are known."""
+    name = " ".join(filter(None, [result.package, result.from_version]))
+    if result.from_version and result.to_version:
+        name += f" -> {result.to_version}"
+    return name
 
 
 def render_text(report: Report, console: Console) -> None:
@@ -144,7 +153,7 @@ def render_text(report: Report, console: Console) -> None:
     if report.affected:
         console.print(f"[bold]AFFECTS YOUR CODE ({len(report.affected)})[/bold]")
         for result in report.affected:
-            console.print(f"  [bold]{_versions(result)}[/bold]")
+            console.print(f"  [bold]{escape(_versions(result))}[/bold]")
             print_groups(
                 console,
                 (
@@ -159,10 +168,7 @@ def render_text(report: Report, console: Console) -> None:
     if report.unchecked:
         console.print(f"[bold]COULD NOT CHECK ({len(report.unchecked)})[/bold]")
         for result in report.unchecked:
-            name = " ".join(filter(None, [result.package, result.from_version]))
-            if result.from_version and result.to_version:
-                name += f" -> {result.to_version}"
-            console.print(f"  {escape(name)}: {escape(str(result.reason))}")
+            console.print(f"  {escape(_unchecked_name(result))}: {escape(str(result.reason))}")
         console.print()
 
     if report.unparsed:
@@ -173,12 +179,36 @@ def render_text(report: Report, console: Console) -> None:
 
     if report.no_impact:
         console.print(f"[bold]NO IMPACT FOUND ({len(report.no_impact)})[/bold]")
-        console.print("  " + ", ".join(_versions(r) for r in report.no_impact))
+        console.print("  " + ", ".join(escape(_versions(r)) for r in report.no_impact))
         console.print()
 
     if report.up_to_date:
         console.print(f"{count(len(report.up_to_date), 'package')} up to date")
     console.print(f"({LIMITATION})")
+
+
+def _title(report: Report, code: str = "your code") -> str:
+    """The result in one line, including how many files were not analyzed."""
+    title = _summary(report, code)
+    if report.unparsed:
+        title += f", {count(len(report.unparsed), 'file')} not analyzed"
+    return title
+
+
+def _summary(report: Report, code: str) -> str:
+    updates = len(report.results) - len(report.up_to_date)
+    if report.affected:
+        verb = "affects" if len(report.affected) == 1 else "affect"
+        return f"{len(report.affected)} of {count(updates, 'update')} {verb} {code}"
+    if not updates:
+        return "no updates available"
+    # Only packages that were compared count as "no impact found".
+    if not report.no_impact:
+        return f"{count(len(report.unchecked), 'package')} could not be checked"
+    title = f"no impact found in {count(len(report.no_impact), 'update')}"
+    if report.unchecked:
+        title += f", {len(report.unchecked)} could not be checked"
+    return title
 
 
 def _location(impact: Impact) -> str:
@@ -221,29 +251,10 @@ def _md_versions(result: PackageResult) -> str:
     return f"{result.package} {_md_range(result)}".rstrip()
 
 
-def _md_title(report: Report) -> str:
-    updates = len(report.results) - len(report.up_to_date)
-    if report.affected:
-        verb = "affects" if len(report.affected) == 1 else "affect"
-        return f"{len(report.affected)} of {count(updates, 'update')} {verb} your code"
-    if not updates:
-        return "no updates available"
-    # Only packages that were compared count as "no impact found".
-    if not report.no_impact:
-        return f"{count(len(report.unchecked), 'package')} could not be checked"
-    title = f"no impact found in {count(len(report.no_impact), 'update')}"
-    if report.unchecked:
-        title += f", {len(report.unchecked)} could not be checked"
-    return title
-
-
 def _assemble(report: Report, impacts_shown: int, no_impact_shown: int) -> str:
     """The Markdown report with only the first `impacts_shown` Impact rows and the first
     `no_impact_shown` NO IMPACT FOUND packages. Everything else is always complete."""
-    title = _md_title(report)
-    if report.unparsed:
-        title += f", {count(len(report.unparsed), 'file')} not analyzed"
-    lines = [f"## bumpscope: {title}", ""]
+    lines = [f"## bumpscope: {_title(report)}", ""]
 
     if report.affected:
         lines += ["### Affects your code", ""]
@@ -337,3 +348,148 @@ def render_markdown(report: Report, limit: int = MARKDOWN_LIMIT) -> str:
         return _assemble(report, impacts, kept)
     kept = _most_that_fit(impacts, lambda n: len(_assemble(report, n, 0)) <= limit)
     return _assemble(report, kept, 0)
+
+
+# Coding agents cut long command output, and not always visibly.
+AGENT_LIMIT = 25_000
+MAX_ADDED_NAMES = 10
+MAX_SOURCE_LENGTH = 200
+
+
+def _one_line(text: str) -> str:
+    """Text from a package or an exception, which must not start a line of the report."""
+    return " ".join(text.split())
+
+
+def _argument(text: str) -> str:
+    """A command line argument, quoted in the way that every common shell reads."""
+    return f'"{text}"' if re.search(r"[^\w./:+=@~-]", text) else text
+
+
+def _recheck_command(result: PackageResult, project: str | None) -> str:
+    arguments = [result.package, "--from", str(result.from_version), "--to", str(result.to_version)]
+    if project is not None:
+        arguments += ["--project", project]
+    return " ".join(["bumpscope", "check", *map(_argument, arguments)])
+
+
+def _by_change(result: PackageResult) -> list[tuple[Change, list[Impact]]]:
+    groups: dict[Change, list[Impact]] = {}
+    for impact in result.impacts:
+        groups.setdefault(impact.change, []).append(impact)
+    return list(groups.items())
+
+
+def _agent_change(
+    change: Change, impacts: list[Impact], described: dict[tuple[str, str], str], usages_shown: int
+) -> list[str]:
+    """One change with its Usages. `described` maps the objects whose signature the package's
+    section already shows to the change it is shown for."""
+    # As the project names it: a change can have more public paths than the code uses.
+    labels = ", ".join(dict.fromkeys(i.label for i in impacts))
+    kind = change.kind[0].lower() + change.kind[1:]
+    details = f" ({_one_line(change.details)})" if change.details else ""
+    lines = [f"{labels}: {kind}{details}"]
+
+    if change.signature:
+        key = (change.definition_path, change.signature)
+        if key in described:
+            lines.append(f"  new signature: the same as for {described[key]} above")
+        else:
+            described[key] = labels
+            if change.added_parameters:
+                added = _one_line(", ".join(change.added_parameters))
+                lines.append(f"  added parameters: {added}")
+            suffix = f"({change.parameter.name})" if change.parameter else ""
+            name = impacts[0].label.removesuffix(suffix)
+            lines.append(f"  new signature: {name}{_one_line(change.signature)}")
+    if change.added_names:
+        names = list(change.added_names[:MAX_ADDED_NAMES])
+        if hidden := len(change.added_names) - len(names):
+            names.append(f"and {hidden} more")
+        lines.append(f"  added to the same module or class: {', '.join(names)}")
+    if any(map(can_outlive_fix, impacts)):
+        lines.append(
+            "  note: a recheck can still list this after a correct fix, because it cannot tell "
+            "the fixed code from the old one"
+        )
+
+    lines.append("  used in:")
+    # Two uses on one line are one place to look at.
+    usages = list(dict.fromkeys((_location(i), i.usage.source) for i in impacts))
+    for location, source in usages[:usages_shown]:
+        if len(source) > MAX_SOURCE_LENGTH:
+            source = source[:MAX_SOURCE_LENGTH] + "..."
+        lines.append(f"    {location}: {source}")
+    if (hidden := len(usages) - usages_shown) > 0:
+        lines.append(f"    ...and {count(hidden, 'more use')}")
+    return [*lines, ""]
+
+
+def _assemble_agent(
+    report: Report, project: str | None, changes_shown: int, usages_shown: int, no_impact_shown: int
+) -> str:
+    """The agent report with the first `changes_shown` changes, `usages_shown` Usages of each,
+    and `no_impact_shown` NO IMPACT FOUND packages. Everything else is always complete."""
+    lines = [f"bumpscope: {_title(report, 'this code')}", ""]
+
+    left = changes_shown
+    for result in report.affected:
+        lines += [f"## {_versions(result)}", ""]
+        changes = _by_change(result)
+        described: dict[tuple[str, str], str] = {}
+        cut = False
+        for change, impacts in changes[:left]:
+            lines += _agent_change(change, impacts, described, usages_shown)
+            cut = cut or len(impacts) > usages_shown
+        if (hidden := len(changes) - left) > 0:
+            lines += [f"...and {count(hidden, 'more change')}", ""]
+            cut = True
+        left = max(left - len(changes), 0)
+        if cut:
+            lines.append("This list was shortened: the recheck command lists them all.")
+        lines += [f"recheck after editing: {_recheck_command(result, project)}", ""]
+
+    lines += ["## Not checked", ""]
+    lines += [f"{_unchecked_name(r)}: {_one_line(str(r.reason))}" for r in report.unchecked]
+    lines += [f"{u.file.as_posix()}: {_one_line(u.reason)}" for u in report.unparsed]
+    limitation = f"{LIMITATION[0].upper()}{LIMITATION[1:]}"
+    lines += [f"{limitation}, so run the project's tests as well.", ""]
+
+    if report.no_impact:
+        shown = [_versions(r) for r in report.no_impact[:no_impact_shown]]
+        if hidden := len(report.no_impact) - len(shown):
+            shown.append(f"and {hidden} more")
+        lines += [f"## No impact found ({len(report.no_impact)})", "", ", ".join(shown), ""]
+    if n := len(report.up_to_date):
+        them = "it" if n == 1 else "them"
+        lines += [f"{count(n, 'package')} up to date, so nothing was compared for {them}.", ""]
+    return "\n".join(lines)
+
+
+def render_agent(report: Report, project: str | None = None, limit: int = AGENT_LIMIT) -> str:
+    """The report for a coding agent, as plain text of at most about `limit` characters.
+
+    `project` is what the Recheck command needs as `--project`, or None for the current folder.
+    When the report is too long, NO IMPACT FOUND is trimmed first, then the Usages of each change,
+    then whole changes from the end, each ending with "and N more". "Not checked" and the name of
+    every affected package are never cut, so the report can still exceed `limit`.
+    """
+    changes = sum(len(_by_change(r)) for r in report.affected)
+    usages = max((len(i) for r in report.affected for _, i in _by_change(r)), default=0)
+    no_impact = len(report.no_impact)
+
+    def render(changes: int, usages: int, no_impact: int) -> str:
+        return _assemble_agent(report, project, changes, usages, no_impact)
+
+    def fits(*shown: int) -> bool:
+        return len(render(*shown)) <= limit
+
+    if fits(changes, usages, no_impact):
+        return render(changes, usages, no_impact)
+    if fits(changes, usages, 0):
+        kept = _most_that_fit(no_impact, lambda n: fits(changes, usages, n))
+        return render(changes, usages, kept)
+    if fits(changes, 1, 0):
+        return render(changes, _most_that_fit(usages, lambda n: fits(changes, n, 0)), 0)
+    return render(_most_that_fit(changes, lambda n: fits(n, 1, 0)), 1, 0)

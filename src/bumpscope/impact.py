@@ -67,6 +67,22 @@ def _affects(change: Change, usage: Usage) -> bool:
     return False
 
 
+def can_outlive_fix(impact: Impact) -> bool:
+    """Whether the code can still match after a correct fix, so that a Recheck reports it again."""
+    change, usage = impact.change, impact.usage
+    if change.kind in {BreakageKind.OBJECT_CHANGED_KIND, BreakageKind.CLASS_REMOVED_BASE}:
+        return True  # Any use of the name matches, and the fixed code still uses it.
+    if change.parameter is None:
+        return False
+    if usage.unpacks_args or usage.unpacks_kwargs:
+        return True
+    # Another argument can be in that position now.
+    return change.kind == BreakageKind.PARAMETER_MOVED or (
+        change.kind == BreakageKind.PARAMETER_REMOVED
+        and change.parameter.name not in usage.keywords
+    )
+
+
 def _match(change: Change, usage: Usage) -> str | None:
     """Return the changed path the usage refers to, or None."""
     for target in change.targets():

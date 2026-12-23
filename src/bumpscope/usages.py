@@ -1,7 +1,8 @@
 import ast
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from importlib.util import decode_source
 from pathlib import Path
 
 
@@ -23,6 +24,8 @@ class Usage:
     # Set when the name may come from `from <wildcard> import *`. That is a guess: which names
     # the import brings in is not known here, so only a change to that very name confirms it.
     wildcard: str | None = None
+    # The text of that line, without indentation, for reports.
+    source: str = field(default="", compare=False)
 
 
 @dataclass(frozen=True)
@@ -342,10 +345,12 @@ class _Visitor(ast.NodeVisitor):
 
 def _parse(
     file: Path, project: Path, unparsed: list[UnparsedFile] | None = None
-) -> ast.Module | None:
-    """The file's syntax tree, or None, noted in `unparsed`, if it cannot be read or parsed."""
+) -> tuple[ast.Module, bytes] | None:
+    """The file's syntax tree and content, or None, noted in `unparsed`, if it cannot be read or
+    parsed."""
     try:
-        return ast.parse(file.read_bytes(), filename=str(file))
+        content = file.read_bytes()
+        return ast.parse(content, filename=str(file)), content
     except SyntaxError as error:
         reason = f"line {error.lineno}: {error.msg}" if error.lineno else error.msg
     except OSError as error:
@@ -370,13 +375,17 @@ def find_usages(
     """
     usages = []
     for file in files:
-        tree = _parse(file, project, unparsed)
-        if tree is None:
+        parsed = _parse(file, project, unparsed)
+        if parsed is None:
             continue
+        tree, content = parsed
         visitor = _Visitor(file.relative_to(project), tree, roots)
         if visitor.has_usages:
             visitor.visit(tree)
-        usages.extend(visitor.usages)
+        if visitor.usages:
+            # Not `splitlines`: it also splits at characters that are no line break for Python.
+            lines = decode_source(content).split("\n")
+            usages.extend(replace(u, source=lines[u.line - 1].strip()) for u in visitor.usages)
     return usages
 
 
@@ -442,7 +451,7 @@ def imported_modules(
     """
     found: list[ImportedModule] = []
     for file in files:
-        tree = _parse(file, project, unparsed)
-        if tree is not None:
-            _collect_imports(tree, file.relative_to(project), False, found)
+        parsed = _parse(file, project, unparsed)
+        if parsed is not None:
+            _collect_imports(parsed[0], file.relative_to(project), False, found)
     return found
