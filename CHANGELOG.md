@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `check` finds names that come from a wildcard import: `from httpx import *`, then
   `Client(proxies=...)`.
+- `check` finds arguments passed through `httpx.Client.__init__(self, proxies=...)` and
+  `functools.partial(httpx.Client, proxies=...)`.
 
 ### Fixed
 

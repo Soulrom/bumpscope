@@ -148,27 +148,47 @@ class _Visitor(ast.NodeVisitor):
             path = node.module if alias.name == "*" else f"{node.module}.{alias.name}"
             self.usages.append(Usage(path, self.file, node.lineno))
 
+    def _is_partial(self, node: ast.expr) -> bool:
+        match node:
+            case ast.Name(id=name):
+                return self.bindings.get(name) == "functools.partial"
+            case ast.Attribute(value=ast.Name(id=name), attr="partial"):
+                return self.bindings.get(name) == "functools"
+        return False
+
     def visit_Call(self, node: ast.Call) -> None:
-        paths = self._resolve(node.func)
+        callee, args = node.func, node.args
+        if args and self._is_partial(callee):
+            # `partial(httpx.get, proxies=1)` passes the arguments on to `httpx.get`. Those added
+            # when the result is called are not known here.
+            callee, args = args[0], args[1:]
+        paths = self._resolve(callee)
         if not paths:
             self.generic_visit(node)
             return
+
+        positional = sum(not isinstance(a, ast.Starred) for a in args)
+        if isinstance(callee, ast.Attribute) and callee.attr == "__init__":
+            # `httpx.Client.__init__(self, ...)` is the class call with `self` passed by hand.
+            paths = [(path.removesuffix(".__init__"), wildcard) for path, wildcard in paths]
+            if args and not isinstance(args[0], ast.Starred):
+                positional -= 1
         self.usages.extend(
             Usage(
                 path,
                 self.file,
                 node.lineno,
                 kind="call",
-                positional_count=sum(not isinstance(a, ast.Starred) for a in node.args),
+                positional_count=positional,
                 keywords=frozenset(k.arg for k in node.keywords if k.arg is not None),
-                unpacks_args=any(isinstance(a, ast.Starred) for a in node.args),
+                unpacks_args=any(isinstance(a, ast.Starred) for a in args),
                 unpacks_kwargs=any(k.arg is None for k in node.keywords),
                 wildcard=wildcard,
             )
             for path, wildcard in paths
         )
         # The callee is recorded; its arguments may hold more usages.
-        for child in [*node.args, *node.keywords]:
+        for child in [*args, *node.keywords]:
             self.visit(child)
 
     def _reference(self, node: ast.expr) -> None:

@@ -96,6 +96,48 @@ def test_files_that_do_not_parse_are_skipped_and_reported(tmp_path):
     assert unparsed == [bad]
 
 
+@pytest.mark.parametrize(
+    ("call", "expected"),
+    [
+        # `self` is passed by hand, so it does not count as an argument.
+        ("httpx.Client.__init__(self, 1, proxies=2)", ("httpx.Client", 2, 1, ["proxies"])),
+        ("httpx.Client.__init__(*args)", ("httpx.Client", 2, 0, [])),
+        ("functools.partial(httpx.get, 'u', proxies=2)", ("httpx.get", 2, 1, ["proxies"])),
+        ("partial(httpx.get, 'u')", ("httpx.get", 2, 1, [])),
+        ("p(httpx.get)", ("httpx.get", 2, 0, [])),
+        (
+            "partial(httpx.Client.__init__, self, proxies=2)",
+            ("httpx.Client", 2, 0, ["proxies"]),
+        ),
+    ],
+)
+def test_init_and_partial_count_as_calls(tmp_path, call, expected):
+    imports = "import functools, httpx; from functools import partial, partial as p\n"
+
+    usages = _usages(tmp_path, imports + call + "\n")
+
+    assert _calls(usages) == [expected]
+    # The function is not listed a second time as a plain reference.
+    assert [u.line for u in usages] == [1, 2]
+
+
+def test_partial_keeps_unpacking_and_usages_in_arguments(tmp_path):
+    source = (
+        "import httpx\nfrom functools import partial\npartial(httpx.get, httpx.URL('u'), **kw)\n"
+    )
+
+    [_, call, argument] = _usages(tmp_path, source)
+
+    assert (call.path, call.unpacks_args, call.unpacks_kwargs) == ("httpx.get", False, True)
+    assert argument.path == "httpx.URL"
+
+
+def test_other_functions_named_partial_are_plain_calls(tmp_path):
+    source = "import httpx\nfrom mine import partial\npartial(httpx.get, proxies=1)\n"
+
+    assert _calls(_usages(tmp_path, source)) == []
+
+
 def _guessed(tmp_path: Path, source: str, roots: set[str] | None = None) -> list[tuple]:
     """Usages through a wildcard import: the path, the line, and the wildcard's module."""
     return [(u.path, u.line, u.wildcard) for u in _usages(tmp_path, source, roots) if u.wildcard]
