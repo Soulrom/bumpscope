@@ -207,17 +207,17 @@ def test_bases_merged_into_an_enum_class_are_not_removed(publish, old, new):
 
 
 @pytest.mark.parametrize(
-    ("old_bases", "new"),
+    ("old_bases", "new", "lost"),
     [
         # `StrEnum` does not cover `Mixin`.
-        ("str, Mixin, Enum", "from enum import StrEnum\nclass Kind(StrEnum): ...\n"),
-        ("str, Enum", "from enum import IntEnum\nclass Kind(IntEnum): ...\n"),
-        ("str, Enum", "from enum import Enum\nclass Kind(Enum): ...\n"),
+        ("str, Mixin, Enum", "from enum import StrEnum\nclass Kind(StrEnum): ...\n", "Mixin"),
+        ("str, Enum", "from enum import IntEnum\nclass Kind(IntEnum): ...\n", "str"),
+        ("str, Enum", "from enum import Enum\nclass Kind(Enum): ...\n", "str"),
         # The package's own class that only shares the name.
-        ("str, Enum", "class StrEnum: ...\nclass Kind(StrEnum): ...\n"),
+        ("str, Enum", "class StrEnum: ...\nclass Kind(StrEnum): ...\n", "str, Enum"),
     ],
 )
-def test_removed_base_that_nothing_covers_is_reported(publish, old_bases, new):
+def test_removed_base_that_nothing_covers_is_reported(publish, old_bases, new, lost):
     mixin = "class Mixin: ...\n"
     old = f"from enum import Enum\n{mixin}class Kind({old_bases}): ...\n"
     publish("1.0", {"demo/__init__.py": old})
@@ -225,7 +225,10 @@ def test_removed_base_that_nothing_covers_is_reported(publish, old_bases, new):
 
     changes = apidiff.diff("demo", "1.0", "2.0")
 
-    assert [c.labels() for c in changes if c.kind == "Base class was removed"] == [["demo.Kind"]]
+    # Once per class, also when it lost several bases.
+    assert [(c.labels(), c.details) for c in changes if c.kind == "Base class was removed"] == [
+        (["demo.Kind"], lost)
+    ]
 
 
 def test_version_attribute_is_ignored(publish):
