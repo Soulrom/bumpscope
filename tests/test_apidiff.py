@@ -46,6 +46,27 @@ def test_change_is_named_by_its_public_paths(publish):
     assert change.labels() == ["demo.api.get(proxies)", "demo.get(proxies)"]
 
 
+@pytest.mark.parametrize(
+    ("api", "labels"),
+    [
+        # These bind the package itself inside the package, so every object is reachable again.
+        ("import demo.impl\n", ["demo.impl.get(p)"]),
+        ("import demo as d\n", ["demo.impl.get(p)"]),
+        # Real re-exports stay.
+        ("from demo.impl import get\n", ["demo.api.get(p)", "demo.impl.get(p)"]),
+        ("from demo import impl\n", ["demo.api.impl.get(p)", "demo.impl.get(p)"]),
+    ],
+)
+def test_paths_through_an_import_of_the_package_itself_are_left_out(publish, api, labels):
+    files = {"demo/__init__.py": "", "demo/api.py": api}
+    publish("1.0", {**files, "demo/impl.py": "def get(u, p=None): ...\n"})
+    publish("2.0", {**files, "demo/impl.py": "def get(u): ...\n"})
+
+    [change] = apidiff.diff("demo", "1.0", "2.0")
+
+    assert change.labels() == labels
+
+
 def test_wildcard_import_is_followed_without_placeholder_paths(publish):
     init = "from demo._impl import *\n\n__all__ = ['get']\n"
     impl = "__all__ = ['get']\n\ndef get(url{params}): ...\n"
