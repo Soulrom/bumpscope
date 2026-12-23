@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `functools.partial(httpx.Client, proxies=...)`.
 - `check` follows another name given to a class or function at module level: `K = httpx.Client`,
   then `K(proxies=...)`. The name must be assigned only once.
+- `check` follows subclasses in the same file: `super().__init__(proxies=...)`, and calls of a
+  subclass that has no `__init__` of its own.
 
 ### Fixed
 

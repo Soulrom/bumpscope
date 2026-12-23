@@ -315,6 +315,33 @@ def test_check_finds_a_module_level_alias(publish, make_project):
     assert "      app.py:7  demo.get(proxies)\n" in result.stdout
 
 
+def test_check_finds_calls_through_a_subclass(publish, make_project):
+    client = "class Client:\n    def __init__(self, {}): ...\n"
+    publish("1.0", {"demo/__init__.py": client.format("app=None, proxies=None")})
+    publish("2.0", {"demo/__init__.py": client.format("app=None")})
+    root = make_project(
+        {
+            "app.py": "import demo\n"
+            "class Mine(demo.Client):\n"
+            "    def __init__(self):\n"
+            "        super().__init__(proxies=1)\n"
+            "class Other(demo.Client): ...\n"
+            "Other(1, 2)\n"
+            "Other(1)\n"
+        },
+        installed={"demo": "1.0"},
+    )
+
+    result = runner.invoke(app, ["check", "demo", "--project", str(root)])
+
+    assert (
+        "    PARAMETER WAS REMOVED\n"
+        "      app.py:4  demo.Client(proxies)\n"
+        "      app.py:6  demo.Client(proxies)\n"
+        "\n"
+    ) in result.stdout
+
+
 def test_check_wildcard_import_of_a_removed_module_is_one_impact(publish, make_project):
     # `print` and `x` might come from `extra`, but only the import itself is known to break.
     publish("1.0", {"demo/__init__.py": "", "extra.py": "x = 1\n"})

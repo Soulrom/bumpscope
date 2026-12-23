@@ -1,3 +1,4 @@
+import ast
 from pathlib import Path
 
 import pytest
@@ -193,6 +194,68 @@ def test_import_replaced_by_a_fallback_is_still_a_usage(tmp_path):
     source = "try:\n    from httpx import get\nexcept ImportError:\n    from other import get\n"
 
     assert _usages(tmp_path, source) == [Usage("httpx.get", Path("app.py"), 2)]
+
+
+def _inits(tmp_path: Path, source: str) -> list[tuple]:
+    """Arguments that reach a package's class through a subclass."""
+    ast.parse(source)  # A file that does not parse has no usages, which would hide a typo here.
+    usages = _usages(tmp_path, "import httpx\n" + source)
+    return [
+        (u.path, u.line, u.positional_count, sorted(u.keywords)) for u in usages if u.kind == "init"
+    ]
+
+
+INIT = "    def __init__(self):\n        "
+
+
+@pytest.mark.parametrize(
+    ("source", "line"),
+    [
+        (f"class A(httpx.Client):\n{INIT}super().__init__(1, proxies=2)\n", 4),
+        (f"class A(httpx.Client):\n{INIT}super(A, self).__init__(1, proxies=2)\n", 4),
+        (f"class A(Mixin, httpx.Client):\n{INIT}super().__init__(1, proxies=2)\n", 4),
+        (f"class A(httpx.Client[int]):\n{INIT}super().__init__(1, proxies=2)\n", 4),
+        ("class A(httpx.Client): ...\nA(1, proxies=2)\n", 3),
+        ("class A(httpx.Client): ...\nclass B(A): ...\nB(1, proxies=2)\n", 4),
+        (f"class A(httpx.Client): ...\nclass B(A):\n{INIT}super().__init__(1, proxies=2)\n", 5),
+        ("class M: ...\nclass A(M, httpx.Client): ...\nA(1, proxies=2)\n", 4),
+        ("K = httpx.Client\nclass A(K): ...\nA(1, proxies=2)\n", 4),
+        ("def f():\n    A(1, proxies=2)\nclass A(httpx.Client): ...\n", 3),
+        (
+            "import functools\nclass A(httpx.Client): ...\nfunctools.partial(A, 1, proxies=2)\n",
+            4,
+        ),
+    ],
+)
+def test_subclass_passes_arguments_to_the_packages_class(tmp_path, source, line):
+    assert _inits(tmp_path, source) == [("httpx.Client", line, 1, ["proxies"])]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # Its own `__init__` or `__new__` decides what the arguments mean.
+        "class A(httpx.Client):\n    def __init__(self, x): ...\nA(1)\n",
+        "class A(httpx.Client):\n    def __new__(cls, x): ...\nA(1)\n",
+        "class A(httpx.Client):\n    def __init__(self, x): ...\nclass B(A): ...\nB(1)\n",
+        "class A:\n    def __init__(self): ...\n"
+        f"class B(A, httpx.Client):\n{INIT}super().__init__(1)\n",
+        "import dataclasses\n@dataclasses.dataclass\nclass A(httpx.Client): ...\nA(1)\n",
+        # Other classes and methods.
+        f"class A(Mine):\n{INIT}super().__init__(1)\n",
+        "class A(httpx.Client):\n    def get(self): super().get(1)\n",
+        "class A(httpx.Client):\n"
+        "    class B:\n"
+        "        def __init__(self):\n"
+        "            super().__init__(1)\n",
+        "super().__init__(1)\n",
+        # Which class `A` is, is not known.
+        "class A(httpx.Client): ...\nclass A: ...\nA(1)\n",
+        "class A(httpx.Client): ...\ndef f(A): A(1)\n",
+    ],
+)
+def test_arguments_that_do_not_reach_the_packages_class(tmp_path, source):
+    assert _inits(tmp_path, source) == []
 
 
 def _guessed(tmp_path: Path, source: str, roots: set[str] | None = None) -> list[tuple]:

@@ -32,6 +32,23 @@ def _labels(change, usage):
     return [impact.label for impact in find_impacts([change], [usage])]
 
 
+def test_call_through_a_subclass_only_matches_parameter_changes():
+    # The class itself is named where the subclass is defined, so that line is the Impact.
+    usage = Usage("demo.get", FILE, 3, "init", 2, frozenset({"proxies"}))
+
+    assert _labels(_change(BreakageKind.OBJECT_REMOVED), usage) == []
+    assert _labels(_change(BreakageKind.PARAMETER_REMOVED, _param()), usage) == [
+        "demo.get(proxies)"
+    ]
+
+
+def test_renamed_self_is_never_passed_by_a_class_call():
+    init = {"definition": "demo.Client.__init__", "public": ("demo.Client.__init__",)}
+    change = _change(BreakageKind.PARAMETER_REMOVED, _param("self", index=0), **init)
+
+    assert _labels(change, _call("demo.Client", positional=1)) == []
+
+
 # Any reference: removed object, changed kind, removed base class, removed module.
 
 
