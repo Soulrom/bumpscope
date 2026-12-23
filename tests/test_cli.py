@@ -301,6 +301,20 @@ def test_check_finds_explicit_init_and_partial(publish, make_project):
     ) in result.stdout
 
 
+def test_check_finds_a_module_level_alias(publish, make_project):
+    publish("1.0", {"demo/__init__.py": "def get(url, proxies=None): ...\n"})
+    publish("2.0", {"demo/__init__.py": "def get(url): ...\n"})
+    root = make_project(
+        {"app.py": "import demo\n\nfetch = demo.get\n\n\ndef f():\n    fetch('u', proxies=1)\n"},
+        installed={"demo": "1.0"},
+    )
+
+    result = runner.invoke(app, ["check", "demo", "--project", str(root)])
+
+    assert result.exit_code == 1
+    assert "      app.py:7  demo.get(proxies)\n" in result.stdout
+
+
 def test_check_wildcard_import_of_a_removed_module_is_one_impact(publish, make_project):
     # `print` and `x` might come from `extra`, but only the import itself is known to break.
     publish("1.0", {"demo/__init__.py": "", "extra.py": "x = 1\n"})
