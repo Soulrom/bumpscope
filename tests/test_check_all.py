@@ -60,6 +60,25 @@ def test_installed_prerelease_newer_than_the_latest_is_up_to_date(two_packages, 
     assert "1 package up to date\n" in result.stdout
 
 
+def test_files_that_do_not_parse_are_reported(two_packages, make_project):
+    # `rich` is only imported by the broken file, so nobody can tell that the code uses it.
+    root = make_project(
+        {"app.py": "import demo\n", "old.py": "import rich\nprint 'x'\n"},
+        installed={"demo": "1.0", "rich": "13.0"},
+    )
+
+    result = _run(root)
+
+    assert result.exit_code == 2
+    assert "FILES NOT ANALYZED (1)\n  old.py: line 2: " in result.stdout
+    assert "NO IMPACT FOUND (1)\n  demo 1.0 -> 2.0\n" in result.stdout
+
+    result = _run(root, "--format", "markdown")
+
+    assert result.exit_code == 2
+    assert "### Files not analyzed\n\n- `old.py`: line 2: " in result.stdout
+
+
 def test_up_to_date_packages_are_counted(two_packages, make_project):
     root = make_project(
         {"app.py": "import demo\nimport rich\n"}, installed={"demo": "2.0", "rich": "13.0"}

@@ -250,6 +250,17 @@ def test_check_installed_version_newer_than_the_latest_is_up_to_date(
     assert "1 package up to date\n" in result.stdout
 
 
+def test_check_reports_files_that_do_not_parse(publish, make_project):
+    publish("1.0", OLD)
+    publish("2.0", NEW)
+    root = make_project({"app.py": "", "old.py": "print 'x'\n"}, installed={"demo": "1.0"})
+
+    result = runner.invoke(app, ["check", "demo", "--project", str(root)])
+
+    assert result.exit_code == 2
+    assert "FILES NOT ANALYZED (1)\n  old.py: line 1: " in result.stdout
+
+
 def test_check_explicit_to_can_be_older(publish, make_project):
     # The same change as an update from 1.0 to 2.0, the other way round.
     publish("2.0", OLD)

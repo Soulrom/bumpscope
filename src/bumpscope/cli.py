@@ -167,7 +167,7 @@ def _check_one(
     from_version: str | None,
     to_version: str | None,
     progress: bool = True,
-) -> PackageResult:
+) -> Report:
     """`check PACKAGE`. A project problem, such as no `.venv`, raises `ProjectError`.
 
     When the installed version is read from `.venv`, a package not installed from PyPI (git, a
@@ -177,20 +177,22 @@ def _check_one(
     if from_version is None:
         installed = environment.find_installed(project_dir, package)
         if installed.origin is not environment.Origin.PYPI:
-            return PackageResult(
-                package, installed.version, to_version, reason=environment.NOT_FROM_PYPI
-            )
+            reason = environment.NOT_FROM_PYPI
+            return Report((PackageResult(package, installed.version, to_version, reason=reason),))
         from_version = installed.version
+
+    unparsed: list[usages.UnparsedFile] = []
 
     def scan(roots: set[str]) -> list[usages.Usage]:
         # Only reached when there are changes to match, so an up-to-date package skips the walk.
-        return usages.find_usages(project.python_files(project_dir), roots, project_dir)
+        return usages.find_usages(project.python_files(project_dir), roots, project_dir, unparsed)
 
     with _status(f"Checking {package}...", show=progress):
-        return _compare(package, from_version, to_version, scan)
+        result = _compare(package, from_version, to_version, scan)
+    return Report((result,), tuple(unparsed))
 
 
-def _check_all(project_dir: Path, progress: bool = True) -> list[PackageResult]:
+def _check_all(project_dir: Path, progress: bool = True) -> Report:
     """`check` with no package: every Imported package, in a thread pool.
 
     The project is read once, before the pool starts: its imports, the packages they come
@@ -199,7 +201,8 @@ def _check_all(project_dir: Path, progress: bool = True) -> list[PackageResult]:
     with _status("Finding imported packages...", show=progress) as status:
         installed = environment.installed_packages(project_dir)
         files = project.python_files(project_dir)
-        imports = usages.imported_modules(files, project_dir)
+        unparsed: list[usages.UnparsedFile] = []
+        imports = usages.imported_modules(files, project_dir, unparsed)
         found = environment.imported_packages(project_dir, installed, imports)
         roots = {
             module.split(".", 1)[0] for package in found.to_check for module in package.modules
@@ -226,7 +229,7 @@ def _check_all(project_dir: Path, progress: bool = True) -> list[PackageResult]:
         finally:
             # On Ctrl+C or an error, drop the queued packages instead of waiting for them all.
             pool.shutdown(wait=False, cancel_futures=True)
-    return results
+    return Report(tuple(results), tuple(unparsed))
 
 
 @app.command()
@@ -260,16 +263,15 @@ def check(
     markdown = output_format is Format.MARKDOWN
     try:
         if package is None:
-            results = _check_all(project_dir, progress=not markdown)
+            report = _check_all(project_dir, progress=not markdown)
         else:
-            results = [_check_one(package, project_dir, from_version, to_version, not markdown)]
+            report = _check_one(package, project_dir, from_version, to_version, not markdown)
     except project.ProjectError as error:
         if markdown:
             # CI posts stdout as is: say what went wrong rather than post an empty comment.
             _write_utf8(f"## bumpscope: could not run\n\n{error}\n")
         _fail(error)
 
-    report = Report(tuple(results))
     if markdown:
         _write_utf8(render_markdown(report))
     else:
