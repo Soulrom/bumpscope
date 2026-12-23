@@ -12,7 +12,7 @@
 </div>
 
 > [!WARNING]
-> This project is in early development. `check` works for one package at a time, and has [known limitations](#limitations). Follow the [roadmap](#roadmap) for progress.
+> This project is in early development, and `check` has [known limitations](#limitations). Follow the [roadmap](#roadmap) for progress.
 
 ## Why
 
@@ -151,7 +151,7 @@ flowchart LR
 ## Roadmap
 
 - [x] **v0.1** CLI for a single package, report in the terminal
-- [ ] **v0.2** Every package your code imports in one run, Markdown report ([milestone](https://github.com/Soulrom/bumpscope/milestone/1))
+- [x] **v0.2** Every package your code imports in one run, Markdown report ([milestone](https://github.com/Soulrom/bumpscope/milestone/1))
 - [ ] **v0.3** Scheduled runs and chat notifications
 - [ ] **v0.4** Accuracy measured on real update pull requests
 
@@ -175,7 +175,7 @@ uv run pytest
 
 Tests run offline by default. Tests that download real packages from PyPI are marked `network`. Run them with `uv run pytest -m network`.
 
-The domain terms are defined in [`CONTEXT.md`](CONTEXT.md), and the design of `check` is in [`docs/design/check-v0.1.md`](docs/design/check-v0.1.md).
+The domain terms are defined in [`CONTEXT.md`](CONTEXT.md), and the design of `check` is in [`docs/design/check-v0.2.md`](docs/design/check-v0.2.md), which builds on [`check-v0.1.md`](docs/design/check-v0.1.md).
 
 ## License
 
