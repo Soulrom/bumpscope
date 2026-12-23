@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-23
+
+Every package your code imports in one run, and a Markdown report for CI. Published on GitHub
+only, not on PyPI.
+
 ### Added
 
 - `bumpscope check` with no package checks every package your code imports, in parallel, and
@@ -19,13 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   request comments: one table per affected package, COULD NOT CHECK expanded, NO IMPACT FOUND
   collapsed. Capped at about 60,000 characters, trimming whole rows and ending with
   "and N more". stdout is written as UTF-8, so redirecting it works with any locale.
-
 - `check` lists project files it could not read or parse under FILES NOT ANALYZED, with the
   reason. Before, they were skipped silently. Without impacts, such files make the exit code `2`.
 
 ### Changed
 
-- `check PACKAGE` prints the new report layout, which a run over many packages will share:
+- `check PACKAGE` prints the new report layout, the same as for a run over many packages:
   an update count, then the sections AFFECTS YOUR CODE (by package, then by change kind),
   COULD NOT CHECK, NO IMPACT FOUND, an up-to-date count, and the limitation note, which is
   now always printed.
@@ -54,6 +58,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   An older version passed with `--to` is still compared.
 - `check` treats versions spelled differently as the same version (`2.0` and `2.0.0`), so the
   package counts as up to date instead of being downloaded and compared with itself.
+
+### Known limitations
+
+- Method calls on instances are not analyzed (`c = httpx.Client(); c.get(...)`), so `check`
+  can miss impacts.
+- Only breaking API changes are detected, not deprecations or behavior changes.
+- Packages from private indexes are compared against PyPI.
 
 ## [0.1.0] - 2026-10-14
 
@@ -94,5 +105,6 @@ First release. Published on GitHub only, not on PyPI.
 - Only breaking API changes are detected, not deprecations or behavior changes.
 - One package per run.
 
-[Unreleased]: https://github.com/Soulrom/bumpscope/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Soulrom/bumpscope/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Soulrom/bumpscope/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Soulrom/bumpscope/releases/tag/v0.1.0

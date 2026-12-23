@@ -1,6 +1,6 @@
 [project]
 name = "bumpscope"
-version = "0.1.0"
+version = "0.2.0"
 description = "See which dependency updates actually affect your Python code, before you upgrade."
 readme = "README.md"
 authors = [
