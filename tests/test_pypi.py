@@ -17,7 +17,7 @@ def _file(filename: str, packagetype: str = "bdist_wheel") -> dict:
     return {"filename": filename, "packagetype": packagetype, "url": f"https://files/{filename}"}
 
 
-def test_top_level_modules(tmp_path):
+def test_wheel_modules(tmp_path):
     (tmp_path / "yaml").mkdir()
     (tmp_path / "yaml" / "__init__.py").touch()
     (tmp_path / "_yaml.py").touch()
@@ -25,7 +25,23 @@ def test_top_level_modules(tmp_path):
     (tmp_path / "PyYAML-6.0.dist-info").mkdir()
     (tmp_path / "PyYAML-6.0.data").mkdir()
 
-    assert pypi.top_level_modules(tmp_path) == ["_yaml", "yaml"]
+    assert pypi.wheel_modules(tmp_path) == ["_yaml", "yaml"]
+
+
+def test_wheel_modules_inside_namespace_packages(tmp_path):
+    for name in [
+        "google/cloud/storage/__init__.py",
+        "google/cloud/storage/blob.py",
+        "google/cloud/version.py",
+        "demo-stubs/__init__.py",
+        "google_cloud_storage-1.0.dist-info/METADATA",
+    ]:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    # A regular package stands for its submodules. `demo-stubs` is not importable.
+    assert pypi.wheel_modules(tmp_path) == ["google.cloud.storage", "google.cloud.version"]
 
 
 def test_wheel_url_prefers_pure_python_wheel(monkeypatch):

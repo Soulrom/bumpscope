@@ -39,6 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Packages inside a namespace package, such as `google-cloud-storage` (`google.cloud.storage`)
+  and `ruamel.yaml`, are now compared. Before, `diff` found no changes in them and `check`
+  listed them under NO IMPACT FOUND without comparing anything.
+- A package whose wheel has no Python modules, such as a stubs-only package, is listed under
+  COULD NOT CHECK instead of NO IMPACT FOUND, and is an error in `diff` (exit code 2).
 - `check` treats versions spelled differently as the same version (`2.0` and `2.0.0`), so the
   package counts as up to date instead of being downloaded and compared with itself.
 

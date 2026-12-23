@@ -159,6 +159,28 @@ def test_check_version_missing_on_pypi_is_unchecked(publish, make_project):
     assert "Error" not in result.stderr
 
 
+def test_check_package_without_modules_is_unchecked(publish, make_project):
+    publish("1.0", {"demo-stubs/__init__.pyi": ""})
+    publish("2.0", {"demo-stubs/__init__.pyi": ""})
+    root = make_project({"app.py": "import demo\n"}, installed={"demo": "1.0"})
+
+    result = runner.invoke(app, ["check", "demo", "--project", str(root)])
+
+    assert result.exit_code == 2
+    assert "COULD NOT CHECK (1)\n  demo 1.0 -> 2.0: demo 1.0 has no Python modules" in result.stdout
+    assert "NO IMPACT FOUND" not in result.stdout
+
+
+def test_diff_package_without_modules_is_an_error(publish):
+    publish("1.0", {"demo-stubs/__init__.pyi": ""})
+    publish("2.0", {"demo-stubs/__init__.pyi": ""})
+
+    result = runner.invoke(app, ["diff", "demo", "1.0", "2.0"])
+
+    assert result.exit_code == 2
+    assert "demo 1.0 has no Python modules" in result.stderr
+
+
 def test_check_without_venv_is_an_error_on_stderr(publish, make_project):
     publish("2.0", NEW)
     root = make_project({"app.py": ""}, installed=None)

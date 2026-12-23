@@ -1,6 +1,7 @@
+import pytest
 from griffe import ParameterKind
 
-from bumpscope import apidiff
+from bumpscope import apidiff, pypi
 from bumpscope.apidiff import Change, Parameter
 
 REEXPORTING_INIT = "from demo._impl import Client, get\n\n__all__ = ['Client', 'get']\n"
@@ -119,6 +120,53 @@ def test_removed_module(publish):
     assert apidiff.diff("demo", "1.0", "2.0") == [
         Change(kind="Module was removed", public_paths=("extra",), definition_path="extra")
     ]
+
+
+def test_namespace_package_is_compared(publish):
+    publish("1.0", {"google/cloud/demo/__init__.py": "def get(url, proxies=None): ...\n"})
+    publish("2.0", {"google/cloud/demo/__init__.py": "def get(url): ...\n"})
+
+    [change] = apidiff.diff("google-cloud-demo", "1.0", "2.0")
+
+    assert change.kind == "Parameter was removed"
+    assert change.labels() == ["google.cloud.demo.get(proxies)"]
+
+
+def test_removed_module_in_namespace_package(publish):
+    publish("1.0", {"google/demo/__init__.py": "", "google/extra/__init__.py": ""})
+    publish("2.0", {"google/demo/__init__.py": ""})
+
+    assert apidiff.diff("google-demo", "1.0", "2.0") == [
+        Change(
+            kind="Module was removed",
+            public_paths=("google.extra",),
+            definition_path="google.extra",
+        )
+    ]
+
+
+@pytest.mark.parametrize(("old_init", "new_init"), [(True, False), (False, True)])
+def test_gaining_or_losing_a_namespace_init_is_not_a_removed_module(publish, old_init, new_init):
+    # Older releases often ship `google/__init__.py`, newer ones use a namespace package.
+    def files(has_init: bool, source: str) -> dict[str, str]:
+        init = {"google/__init__.py": ""} if has_init else {}
+        return {**init, "google/demo/__init__.py": source}
+
+    publish("1.0", files(old_init, "def get(url, proxies=None): ...\n"))
+    publish("2.0", files(new_init, "def get(url): ...\n"))
+
+    changes = apidiff.diff("google-demo", "1.0", "2.0")
+
+    assert [c.labels() for c in changes] == [["google.demo.get(proxies)"]]
+
+
+@pytest.mark.parametrize("empty", ["1.0", "2.0"])
+def test_wheel_without_modules_cannot_be_compared(publish, empty):
+    for version in ("1.0", "2.0"):
+        publish(version, {"demo-stubs/x.pyi": ""} if version == empty else {"demo.py": "X = 1\n"})
+
+    with pytest.raises(pypi.PackageNotFoundError, match=f"demo {empty} has no Python modules"):
+        apidiff.diff("demo", "1.0", "2.0")
 
 
 def test_version_attribute_is_ignored(publish):

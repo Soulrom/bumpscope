@@ -142,11 +142,22 @@ def diff(package: str, old_version: str, new_version: str) -> list[Change]:
     with tempfile.TemporaryDirectory() as tmp:
         old_dir = pypi.download(package, old_version, Path(tmp) / "old")
         new_dir = pypi.download(package, new_version, Path(tmp) / "new")
-        new_modules = pypi.top_level_modules(new_dir)
+        old_modules = pypi.wheel_modules(old_dir)
+        # Without modules there is nothing to compare, which must not read as "no changes".
+        for version, modules in (
+            (old_version, old_modules),
+            (new_version, pypi.wheel_modules(new_dir)),
+        ):
+            if not modules:
+                raise pypi.PackageNotFoundError(
+                    f"{package} {version} has no Python modules in its wheel"
+                )
 
         changes = []
-        for module in pypi.top_level_modules(old_dir):
-            if module not in new_modules:
+        for module in old_modules:
+            # Look for the module itself, not in the list of the new wheel's modules: `google`
+            # is still there when a release only drops `google/__init__.py`.
+            if not pypi.has_module(new_dir, module):
                 changes.append(
                     Change(kind=MODULE_REMOVED, public_paths=(module,), definition_path=module)
                 )
