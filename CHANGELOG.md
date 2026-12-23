@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-23
+
+### Fixed
+
+- With griffe 2.5, which a fresh install gets, "Base class was removed" was reported for classes
+  that did not lose a base, such as `(str, Enum)` that became `(StrEnum)`, and more than once for
+  a class that lost several.
+
 ## [0.2.1] - 2026-12-23
 
 The first version on PyPI. `check` finds more of the ways code uses a package.
@@ -127,7 +135,8 @@ First release. Published on GitHub only, not on PyPI.
 - Only breaking API changes are detected, not deprecations or behavior changes.
 - One package per run.
 
-[Unreleased]: https://github.com/Soulrom/bumpscope/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/Soulrom/bumpscope/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/Soulrom/bumpscope/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/Soulrom/bumpscope/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Soulrom/bumpscope/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Soulrom/bumpscope/releases/tag/v0.1.0

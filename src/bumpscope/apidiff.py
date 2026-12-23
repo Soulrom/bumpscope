@@ -1,5 +1,6 @@
 import logging
 import tempfile
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -118,21 +119,43 @@ def _parameter(old: object, new: object) -> Parameter | None:
     )
 
 
-def _only_merges_bases(breakage: griffe.Breakage) -> bool:
-    """Whether a "removed base" is still a base: `(str, Enum)` became `(StrEnum)`.
+def _lost_bases(breakage: griffe.Breakage) -> list[str]:
+    """The bases a class really lost: none when `(str, Enum)` became `(StrEnum)`.
 
-    griffe reports a removed base whenever a class lists fewer bases than before.
+    Compared with the bases of the new class, not with `new_value`: griffe 2.5 leaves that empty
+    and reports each base separately, older versions report all of the bases together.
     """
-    if breakage.kind is not griffe.BreakageKind.CLASS_REMOVED_BASE:
-        return False
     # Canonical paths see through import aliases, and tell `enum.StrEnum` from a class of the
     # package's own with the same name. A base can also be a plain string.
-    old, new = (
-        {getattr(base, "canonical_path", str(base)) for base in bases}
-        for bases in (breakage.old_value, breakage.new_value)
-    )
+    new = {getattr(base, "canonical_path", str(base)) for base in breakage.obj.bases}
     covered = new.union(*(COVERED_BASES.get(base, set()) for base in new))
-    return old <= covered
+    return [
+        str(base)
+        for base in breakage.old_value
+        if getattr(base, "canonical_path", str(base)) not in covered
+    ]
+
+
+def _explain_all(breakages: Iterable[griffe.Breakage]) -> list[Change]:
+    changes = []
+    lost: dict[str, tuple[Object | Alias, list[str]]] = {}
+    for breakage in breakages:
+        if breakage.kind is griffe.BreakageKind.CLASS_REMOVED_BASE:
+            lost.setdefault(breakage.obj.path, (breakage.obj, []))[1].extend(_lost_bases(breakage))
+        else:
+            changes.append(_explain(breakage))
+    # One Change per class, however many bases it lost.
+    changes.extend(
+        Change(
+            kind=griffe.BreakageKind.CLASS_REMOVED_BASE.value,
+            public_paths=_public_paths(obj),
+            definition_path=obj.path,
+            details=_shorten(", ".join(bases)),
+        )
+        for obj, bases in lost.values()
+        if bases
+    )
+    return changes
 
 
 def _explain(breakage: griffe.Breakage) -> Change:
@@ -190,7 +213,7 @@ def diff(package: str, old_version: str, new_version: str) -> list[Change]:
                 )
                 continue
             breakages = griffe.find_breaking_changes(_load(module, old_dir), _load(module, new_dir))
-            changes.extend(_explain(b) for b in breakages if not _only_merges_bases(b))
+            changes.extend(_explain_all(breakages))
 
     changes = [c for c in changes if c.definition_path.rsplit(".", 1)[-1] not in IGNORED_NAMES]
     return sorted(set(changes), key=lambda change: (change.kind, change.labels()))
