@@ -9,7 +9,7 @@ PYPI_PACKAGE_URL = "https://pypi.org/pypi/{package}/json"
 
 
 class PackageNotFoundError(Exception):
-    """The package or version does not exist on PyPI or has no wheel."""
+    """The package or version does not exist on PyPI, or has no wheel or no modules to compare."""
 
 
 def _get_json(url: str, name: str) -> dict:
@@ -70,14 +70,29 @@ def download(package: str, version: str, target: Path) -> Path:
     return unpacked
 
 
-def top_level_modules(unpacked: Path) -> list[str]:
-    """Find importable names in an unpacked wheel, e.g. `yaml` for the PyYAML package."""
+def wheel_modules(unpacked: Path) -> list[str]:
+    """Find the modules an unpacked wheel provides, e.g. `yaml` for the PyYAML package.
+
+    A regular package stands for everything inside it. A folder without `__init__.py` is a
+    namespace package, which several wheels can share, so it is searched for the modules this
+    wheel adds to it: `google.cloud.storage`, not `google`.
+    """
     names = []
     for entry in sorted(unpacked.iterdir()):
-        if entry.name.endswith((".dist-info", ".data")):
-            continue
-        if entry.is_dir() and (entry / "__init__.py").exists():
-            names.append(entry.name)
-        elif entry.suffix == ".py":
+        if entry.is_dir():
+            # Not importable: `.dist-info`, `.data`, `demo-stubs`, `numpy.libs`.
+            if not entry.name.isidentifier():
+                continue
+            if (entry / "__init__.py").exists():
+                names.append(entry.name)
+            else:
+                names.extend(f"{entry.name}.{name}" for name in wheel_modules(entry))
+        elif entry.suffix == ".py" and entry.stem.isidentifier():
             names.append(entry.stem)
     return names
+
+
+def has_module(unpacked: Path, module: str) -> bool:
+    """Whether an unpacked wheel provides `module`, as a file, a package or a namespace."""
+    path = unpacked.joinpath(*module.split("."))
+    return path.is_dir() or path.with_suffix(".py").is_file()

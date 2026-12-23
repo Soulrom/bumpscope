@@ -15,6 +15,13 @@ def test_httpx_proxies_parameter_was_removed():
 
 
 @pytest.mark.network
+def test_namespace_package_is_compared():
+    changes = apidiff.diff("google-cloud-storage", "2.10.0", "3.1.0")
+
+    assert any(c.definition_path.startswith("google.cloud.storage.") for c in changes)
+
+
+@pytest.mark.network
 def test_check_finds_httpx_client_proxies(tmp_path):
     from typer.testing import CliRunner
 
