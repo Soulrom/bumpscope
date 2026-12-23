@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-23
+
+The first version on PyPI. `check` finds more of the ways code uses a package.
+
 ### Added
 
 - `check` finds names that come from a wildcard import: `from httpx import *`, then
@@ -123,6 +127,7 @@ First release. Published on GitHub only, not on PyPI.
 - Only breaking API changes are detected, not deprecations or behavior changes.
 - One package per run.
 
-[Unreleased]: https://github.com/Soulrom/bumpscope/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Soulrom/bumpscope/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/Soulrom/bumpscope/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Soulrom/bumpscope/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Soulrom/bumpscope/releases/tag/v0.1.0
