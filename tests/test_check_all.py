@@ -51,6 +51,15 @@ def test_checks_every_imported_package(two_packages, make_project):
     )
 
 
+def test_installed_prerelease_newer_than_the_latest_is_up_to_date(two_packages, make_project):
+    root = make_project({"app.py": "import demo\n"}, installed={"demo": "3.0.dev1"})
+
+    result = _run(root)
+
+    assert result.exit_code == 0
+    assert "1 package up to date\n" in result.stdout
+
+
 def test_up_to_date_packages_are_counted(two_packages, make_project):
     root = make_project(
         {"app.py": "import demo\nimport rich\n"}, installed={"demo": "2.0", "rich": "13.0"}

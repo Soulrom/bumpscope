@@ -20,6 +20,7 @@ from bumpscope.report import (
     PackageResult,
     Report,
     count,
+    is_update,
     print_groups,
     render_markdown,
     render_text,
@@ -138,7 +139,12 @@ def _compare(package: str, old_version: str, to_version: str | None, scan: Scan)
     """
     new_version = to_version
     try:
-        new_version = new_version or pypi.latest_version(package)
+        if new_version is None:
+            new_version = pypi.latest_version(package)
+            if not is_update(old_version, new_version):
+                # The installed version can be newer than the latest stable release, e.g. a
+                # pre-release. Nothing to update to, so it is its own target: up to date.
+                return PackageResult(package, old_version, old_version)
         if same_version(old_version, new_version):
             return PackageResult(package, old_version, new_version)
         changes = apidiff.diff(package, old_version, new_version)
