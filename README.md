@@ -149,7 +149,7 @@ flowchart LR
   - calling `super().__init__(...)` in a subclass of a package's class;
   - calling your own subclass of a package's class;
   - arguments added when calling the result of `functools.partial(httpx.Client, ...)`;
-  - a class or function under another name, as in `K = httpx.Client`, then `K(...)`;
+  - a class or function under another name, as in `K = httpx.Client`, when the name is assigned more than once or inside a function or class;
   - names imported through another file of your project.
 - **Only breaking API changes are detected.** Deprecations and behavior changes that keep the same signatures are not reported.
 - **Packages from private indexes are compared against PyPI.** bumpscope cannot tell a package installed from a private index apart from one installed from PyPI. If PyPI has an unrelated package with the same name, the results for it are wrong. Packages installed from git, a URL or a local path are recognized and not compared.

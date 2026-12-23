@@ -1,4 +1,6 @@
 import ast
+from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -51,36 +53,54 @@ def _bindings(tree: ast.Module) -> dict[str, str]:
     return bindings
 
 
+def _imported_names(node: ast.AST) -> list[str]:
+    """The modules an absolute import statement names. Empty for any other node."""
+    if isinstance(node, ast.Import):
+        return [alias.name for alias in node.names]
+    if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+        return [node.module]
+    return []
+
+
 _Function = ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda
 _Comprehension = ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
 _Scope = _Function | ast.ClassDef | _Comprehension
 
 
-def _bound_names(scope: ast.Module | _Scope) -> set[str]:
-    """The names bound directly in a scope: assignments, parameters, imports, definitions."""
-    names = set()
-    nodes = list(ast.iter_child_nodes(scope))
+def _scope_nodes(scope: ast.Module | _Scope) -> Iterator[ast.AST]:
+    """The nodes of a scope in source order. Nested scopes are included, but not entered."""
+    nodes = [scope]
     while nodes:
         node = nodes.pop()
+        if node is not scope:
+            yield node
+        if node is scope or not isinstance(node, _Scope):
+            nodes.extend(reversed(list(ast.iter_child_nodes(node))))
+
+
+def _bound_names(scope: ast.Module | _Scope) -> Counter[str]:
+    """How many times each name is bound directly in a scope: by assignments, parameters,
+    imports and definitions."""
+    names: Counter[str] = Counter()
+    for node in _scope_nodes(scope):
         match node:
             case ast.Name(id=name, ctx=ast.Store()) | ast.arg(arg=name):
-                names.add(name)
+                names[name] += 1
             case ast.alias(name=name, asname=asname):
-                names.add(asname or name.split(".", 1)[0])
-            case ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name):
-                names.add(name)
-            case ast.ClassDef(name=name):
-                names.add(name)
+                names[asname or name.split(".", 1)[0]] += 1
+            case (
+                ast.FunctionDef(name=name)
+                | ast.AsyncFunctionDef(name=name)
+                | ast.ClassDef(name=name)
+            ):
+                names[name] += 1
             case (
                 ast.ExceptHandler(name=str(name))
                 | ast.MatchAs(name=str(name))
                 | ast.MatchStar(name=str(name))
                 | ast.MatchMapping(rest=str(name))
             ):
-                names.add(name)
-        # What is bound inside a nested scope stays there.
-        if not isinstance(node, _Scope):
-            nodes.extend(ast.iter_child_nodes(node))
+                names[name] += 1
     return names
 
 
@@ -102,11 +122,47 @@ class _Visitor(ast.NodeVisitor):
                 and any(alias.name == "*" for alias in node.names)
             )
         )
-        # Names bound in the scopes around the current node, only needed for wildcard imports.
-        self.scopes = [_bound_names(tree)] if self.wildcards else []
+        # Every Usage starts from an import, so most files need no further look. Not judged by
+        # `bindings`: a fallback import of the same name replaces the first one there.
+        self.has_usages = any(
+            self._wanted(name) for node in ast.walk(tree) for name in _imported_names(node)
+        )
+        # Names bound in the scopes around the current node, the module first.
+        self.scopes: list[Counter[str]] = []
+        # Other names for a wanted path: `K = httpx.Client`.
+        self.aliases: dict[str, list[tuple[str, str | None]]] = {}
+        if self.has_usages:
+            self.scopes.append(_bound_names(tree))
+            self._find_aliases(tree)
+
+    def _find_aliases(self, tree: ast.Module) -> None:
+        """Fill `aliases` from module-level assignments.
+
+        Only names bound once: otherwise it is not known which value a use of the name gets.
+        """
+        rebound = {n for node in ast.walk(tree) if isinstance(node, ast.Global) for n in node.names}
+        for node in _scope_nodes(tree):
+            match node:
+                case ast.Assign(targets=targets, value=value):
+                    pass
+                case ast.AnnAssign(target=target, value=ast.expr() as value):
+                    targets = [target]
+                case _:
+                    continue
+            # In source order, so an alias of an alias resolves too.
+            paths = self._resolve(value)
+            for target in targets:
+                if (
+                    paths
+                    and isinstance(target, ast.Name)
+                    and self.scopes[0][target.id] == 1
+                    and target.id not in rebound
+                ):
+                    self.aliases[target.id] = paths
 
     def visit(self, node: ast.AST) -> None:
-        if self.wildcards and isinstance(node, _Scope):
+        # The scopes only matter for names that no import explains.
+        if (self.wildcards or self.aliases) and isinstance(node, _Scope):
             self.scopes.append(_bound_names(node))
             super().visit(node)
             self.scopes.pop()
@@ -119,8 +175,9 @@ class _Visitor(ast.NodeVisitor):
     def _resolve(self, node: ast.expr) -> list[tuple[str, str | None]]:
         """The wanted paths `node` can stand for, each with the wildcard import it is a guess from.
 
-        `h.Client` with `import httpx as h` is `httpx.Client`. With `from httpx import *`, a name
-        that nothing else in the file explains may be one of httpx's.
+        `h.Client` with `import httpx as h` is `httpx.Client`, and so is `K` after
+        `K = httpx.Client`. With `from httpx import *`, a name that nothing else in the file
+        explains may be one of httpx's.
         """
         attributes = []
         while isinstance(node, ast.Attribute):
@@ -132,6 +189,10 @@ class _Visitor(ast.NodeVisitor):
         if node.id in self.bindings:
             path = ".".join([self.bindings[node.id], *rest[1:]])
             return [(path, None)] if self._wanted(path) else []
+        if node.id in self.aliases and not any(node.id in names for names in self.scopes[1:]):
+            return [
+                (".".join([path, *rest[1:]]), wildcard) for path, wildcard in self.aliases[node.id]
+            ]
         if node.id.startswith("_") or any(node.id in names for names in self.scopes):
             return []
         return [(".".join([module, *rest]), module) for module in self.wildcards]
@@ -241,7 +302,8 @@ def find_usages(
         if tree is None:
             continue
         visitor = _Visitor(file.relative_to(project), tree, roots)
-        visitor.visit(tree)
+        if visitor.has_usages:
+            visitor.visit(tree)
         usages.extend(visitor.usages)
     return usages
 

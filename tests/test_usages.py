@@ -138,6 +138,63 @@ def test_other_functions_named_partial_are_plain_calls(tmp_path):
     assert _calls(_usages(tmp_path, source)) == []
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "K = httpx.Client\n",
+        "K: type = httpx.Client\n",
+        "Other = K = httpx.Client\n",
+        "First = httpx.Client\nK = First\n",
+        "if True:\n    K = httpx.Client\n",
+        "h = httpx\nK = h.Client\n",
+    ],
+)
+def test_module_level_alias(tmp_path, source):
+    usages = _usages(tmp_path, f"import httpx\n{source}K(1, proxies=2)\n")
+
+    assert [(path, *rest) for path, _, *rest in _calls(usages)] == [
+        ("httpx.Client", 1, ["proxies"])
+    ]
+
+
+def test_alias_of_a_name_from_a_wildcard_import(tmp_path):
+    source = "from httpx import *\nK = Client\nK()\n"
+
+    assert _guessed(tmp_path, source) == [
+        ("httpx.Client", 2, "httpx"),
+        ("httpx.Client", 3, "httpx"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # Assigned twice: which one it is at the call is not known.
+        "K = httpx.Client\nK = None\nK()\n",
+        "K = None\ndef f():\n    global K\n    K = 1\nK()\n",
+        "K = httpx.Client\ndef f():\n    global K\n    K = 1\nK()\n",
+        # An instance, not another name for the class.
+        "K = httpx.Client()\nK.get()\n",
+        # The parameter hides the alias.
+        "K = httpx.Client\ndef f(K):\n    K()\n",
+        # Not at module level.
+        "def f():\n    K = httpx.Client\nK()\n",
+        "class A:\n    K = httpx.Client\nK()\n",
+    ],
+)
+def test_names_that_are_not_a_module_level_alias(tmp_path, source):
+    calls = _calls(_usages(tmp_path, "import httpx\n" + source))
+
+    # Only `httpx.Client()` itself, on the line right after the import.
+    assert [line for _, line, *_ in calls if line != 2] == []
+
+
+def test_import_replaced_by_a_fallback_is_still_a_usage(tmp_path):
+    source = "try:\n    from httpx import get\nexcept ImportError:\n    from other import get\n"
+
+    assert _usages(tmp_path, source) == [Usage("httpx.get", Path("app.py"), 2)]
+
+
 def _guessed(tmp_path: Path, source: str, roots: set[str] | None = None) -> list[tuple]:
     """Usages through a wildcard import: the path, the line, and the wildcard's module."""
     return [(u.path, u.line, u.wildcard) for u in _usages(tmp_path, source, roots) if u.wildcard]

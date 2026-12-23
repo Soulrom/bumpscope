@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Client(proxies=...)`.
 - `check` finds arguments passed through `httpx.Client.__init__(self, proxies=...)` and
   `functools.partial(httpx.Client, proxies=...)`.
+- `check` follows another name given to a class or function at module level: `K = httpx.Client`,
+  then `K(proxies=...)`. The name must be assigned only once.
 
 ### Fixed
 
