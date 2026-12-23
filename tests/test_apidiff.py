@@ -169,6 +169,44 @@ def test_wheel_without_modules_cannot_be_compared(publish, empty):
         apidiff.diff("demo", "1.0", "2.0")
 
 
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("from enum import Enum\nclass Kind(str, Enum): ...\n", "StrEnum"),
+        ("import enum\nclass Kind(str, enum.Enum): ...\n", "StrEnum"),
+        ("from enum import Enum\nclass Kind(int, Enum): ...\n", "IntEnum"),
+        ("from enum import Flag\nclass Kind(int, Flag): ...\n", "IntFlag"),
+    ],
+)
+def test_bases_merged_into_an_enum_class_are_not_removed(publish, old, new):
+    publish("1.0", {"demo/__init__.py": old})
+    publish("2.0", {"demo/__init__.py": f"import enum as e\nclass Kind(e.{new}): ...\n"})
+
+    assert apidiff.diff("demo", "1.0", "2.0") == []
+
+
+@pytest.mark.parametrize(
+    ("old_bases", "new"),
+    [
+        # `StrEnum` does not cover `Mixin`.
+        ("str, Mixin, Enum", "from enum import StrEnum\nclass Kind(StrEnum): ...\n"),
+        ("str, Enum", "from enum import IntEnum\nclass Kind(IntEnum): ...\n"),
+        ("str, Enum", "from enum import Enum\nclass Kind(Enum): ...\n"),
+        # The package's own class that only shares the name.
+        ("str, Enum", "class StrEnum: ...\nclass Kind(StrEnum): ...\n"),
+    ],
+)
+def test_removed_base_that_nothing_covers_is_reported(publish, old_bases, new):
+    mixin = "class Mixin: ...\n"
+    old = f"from enum import Enum\n{mixin}class Kind({old_bases}): ...\n"
+    publish("1.0", {"demo/__init__.py": old})
+    publish("2.0", {"demo/__init__.py": mixin + new})
+
+    changes = apidiff.diff("demo", "1.0", "2.0")
+
+    assert [c.labels() for c in changes if c.kind == "Base class was removed"] == [["demo.Kind"]]
+
+
 def test_version_attribute_is_ignored(publish):
     publish("1.0", {"demo/__init__.py": "__version__ = '1.0'\n"})
     publish("2.0", {"demo/__init__.py": "__version__ = '2.0'\n"})

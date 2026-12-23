@@ -16,6 +16,12 @@ logging.getLogger("griffe").setLevel(logging.CRITICAL)
 IGNORED_NAMES = {"__version__"}
 MAX_DETAILS_LENGTH = 70
 MODULE_REMOVED = "Module was removed"
+# Standard enum classes that already include the bases a class had to list before.
+COVERED_BASES = {
+    "enum.StrEnum": {"str", "enum.Enum"},
+    "enum.IntEnum": {"int", "enum.Enum"},
+    "enum.IntFlag": {"int", "enum.Flag", "enum.Enum"},
+}
 
 
 @dataclass(frozen=True)
@@ -108,6 +114,23 @@ def _parameter(old: object, new: object) -> Parameter | None:
     )
 
 
+def _only_merges_bases(breakage: griffe.Breakage) -> bool:
+    """Whether a "removed base" is still a base: `(str, Enum)` became `(StrEnum)`.
+
+    griffe reports a removed base whenever a class lists fewer bases than before.
+    """
+    if breakage.kind is not griffe.BreakageKind.CLASS_REMOVED_BASE:
+        return False
+    # Canonical paths see through import aliases, and tell `enum.StrEnum` from a class of the
+    # package's own with the same name. A base can also be a plain string.
+    old, new = (
+        {getattr(base, "canonical_path", str(base)) for base in bases}
+        for bases in (breakage.old_value, breakage.new_value)
+    )
+    covered = new.union(*(COVERED_BASES.get(base, set()) for base in new))
+    return old <= covered
+
+
 def _explain(breakage: griffe.Breakage) -> Change:
     old, new = breakage.old_value, breakage.new_value
     obj = breakage.obj
@@ -163,7 +186,7 @@ def diff(package: str, old_version: str, new_version: str) -> list[Change]:
                 )
                 continue
             breakages = griffe.find_breaking_changes(_load(module, old_dir), _load(module, new_dir))
-            changes.extend(_explain(breakage) for breakage in breakages)
+            changes.extend(_explain(b) for b in breakages if not _only_merges_bases(b))
 
     changes = [c for c in changes if c.definition_path.rsplit(".", 1)[-1] not in IGNORED_NAMES]
     return sorted(set(changes), key=lambda change: (change.kind, change.labels()))
