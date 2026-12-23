@@ -44,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listed them under NO IMPACT FOUND without comparing anything.
 - A package whose wheel has no Python modules, such as a stubs-only package, is listed under
   COULD NOT CHECK instead of NO IMPACT FOUND, and is an error in `diff` (exit code 2).
+- A class that lists `StrEnum` instead of `str, Enum` (or `IntEnum`, `IntFlag` instead of the
+  bases they include) is no longer reported as "Base class was removed": it still has them.
 - `check` no longer reports an older release as an update when the installed version is newer
   than the latest stable release, for example a pre-release. The package counts as up to date.
   An older version passed with `--to` is still compared.
