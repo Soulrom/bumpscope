@@ -32,11 +32,14 @@ def _position(change: Change, parameter: Parameter) -> int:
 
 def _affects(change: Change, usage: Usage) -> bool:
     if change.kind in ANY_REFERENCE:
-        return True
+        # A call through a subclass does not name the class: the subclass definition does.
+        return usage.kind != "init"
 
     parameter = change.parameter
-    if parameter is None or usage.kind != "call":
+    if parameter is None or usage.kind == "reference":
         return False
+    if _position(change, parameter) < 0:
+        return False  # `self` of `__init__`: no call passes it.
 
     positional = parameter.kind in POSITIONAL
     keyword = parameter.kind in KEYWORD

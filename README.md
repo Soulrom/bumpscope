@@ -145,9 +145,9 @@ flowchart LR
 ## Limitations
 
 - **Method calls on instances are not analyzed.** bumpscope follows names you import, such as `httpx.get(...)` or `Client(...)`, but not calls on objects, such as `c = httpx.Client(); c.get(...)`. It can miss impacts, so "no impact found" never means an update is safe.
-- **Some other uses are not found yet** ([#25](https://github.com/Soulrom/bumpscope/issues/25)):
-  - calling `super().__init__(...)` in a subclass of a package's class;
-  - calling your own subclass of a package's class;
+- **Some other uses are not found:**
+  - other methods called through `super()`, as in `super().get(...)`;
+  - calls of your own subclass of a package's class, when the subclass is defined in another file or inside a function or class;
   - arguments added when calling the result of `functools.partial(httpx.Client, ...)`;
   - a class or function under another name, as in `K = httpx.Client`, when the name is assigned more than once or inside a function or class;
   - names imported through another file of your project.
