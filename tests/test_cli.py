@@ -4,6 +4,7 @@ import subprocess
 import sys
 
 import httpx
+import pytest
 from rich.console import Console
 from typer.testing import CliRunner
 
@@ -232,6 +233,33 @@ def test_check_equal_versions_spelled_differently_are_up_to_date(publish, make_p
 
     assert result.exit_code == 0
     assert "1 package up to date\n" in result.stdout
+
+
+@pytest.mark.parametrize("installed", ["3.0.dev1", "2.0+local"])
+def test_check_installed_version_newer_than_the_latest_is_up_to_date(
+    publish, make_project, installed
+):
+    # The installed version is not published, so trying to download it would make it unchecked.
+    publish("2.0", NEW)
+    root = make_project({"app.py": "from demo import gone\n"}, installed={"demo": installed})
+
+    result = runner.invoke(app, ["check", "demo", "--project", str(root)])
+
+    assert result.exit_code == 0
+    assert result.stdout.startswith("0 updates available\n")
+    assert "1 package up to date\n" in result.stdout
+
+
+def test_check_explicit_to_can_be_older(publish, make_project):
+    # The same change as an update from 1.0 to 2.0, the other way round.
+    publish("2.0", OLD)
+    publish("1.0", NEW)
+    root = make_project({"app.py": "from demo import gone\n"}, installed={"demo": "2.0"})
+
+    result = runner.invoke(app, ["check", "demo", "--project", str(root), "--to", "1.0"])
+
+    assert result.exit_code == 1
+    assert "demo 2.0 -> 1.0\n" in result.stdout
 
 
 GIT = {"demo": {"url": "https://git.example/demo", "vcs_info": {"vcs": "git"}}}

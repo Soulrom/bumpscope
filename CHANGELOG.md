@@ -44,6 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listed them under NO IMPACT FOUND without comparing anything.
 - A package whose wheel has no Python modules, such as a stubs-only package, is listed under
   COULD NOT CHECK instead of NO IMPACT FOUND, and is an error in `diff` (exit code 2).
+- `check` no longer reports an older release as an update when the installed version is newer
+  than the latest stable release, for example a pre-release. The package counts as up to date.
+  An older version passed with `--to` is still compared.
 - `check` treats versions spelled differently as the same version (`2.0` and `2.0.0`), so the
   package counts as up to date instead of being downloaded and compared with itself.
 

@@ -59,7 +59,9 @@ Existing code to build on:
    release on PyPI (no pre-releases, no fully yanked releases), as in v0.1.
    `--from` and `--to` are only allowed together with `PACKAGE`; without it they are an error
    with exit code 2.
-8. **Up-to-date packages** (installed version equals the to-version) are counted, not listed.
+8. **Up-to-date packages** are counted, not listed: the installed version equals the
+   to-version, or is newer than the latest stable release (e.g. a pre-release). An explicit
+   `--to` with an older version is still compared.
 
 ### Running
 

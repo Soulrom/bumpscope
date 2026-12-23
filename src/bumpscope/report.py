@@ -29,6 +29,14 @@ def same_version(a: str | None, b: str | None) -> bool:
         return a == b
 
 
+def is_update(installed: str, latest: str) -> bool:
+    """Whether `latest` is newer. Unparsable versions count as an update when they differ."""
+    try:
+        return Version(latest) > Version(installed)
+    except InvalidVersion:
+        return latest != installed
+
+
 @dataclass(frozen=True)
 class PackageResult:
     """The outcome of checking one package: Impacts (maybe none), unchecked, or up to date."""
