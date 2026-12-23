@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `diff` no longer lists paths that go through a package's import of itself, such as
+  `google.cloud.storage.client.google.cloud.storage.fileio.BlobWriter`. The real path was
+  always listed too.
+
 ## [0.2.0] - 2026-12-23
 
 Every package your code imports in one run, and a Markdown report for CI. Published on GitHub

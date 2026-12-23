@@ -84,6 +84,10 @@ def _paths(obj: Object | Alias) -> set[str]:
         # A removed re-export: only its own path is gone, its target may still exist.
         return {obj.path}
     paths = {obj.path, *obj.aliases}
+    if obj.is_module:
+        # `import demo.impl` in `demo/api.py` binds `demo` there, which makes everything in the
+        # package reachable as `demo.api.demo...`. Nobody imports from such a path.
+        paths = {path for path in paths if not path.startswith(f"{obj.path}.")}
     parent = obj.parent
     if parent is not None:
         paths |= {f"{path}.{obj.name}" for path in _paths(parent)}
