@@ -136,6 +136,18 @@ def _find(modules: griffe.ModulesCollection, path: str) -> Object | Alias | None
         return None
 
 
+def _exists(modules: griffe.ModulesCollection, path: str) -> bool:
+    """Whether code can still use the path. If unknown, yes: it is not reported as gone."""
+    try:
+        # An `if TYPE_CHECKING:` import is not there when the code runs.
+        return bool(modules[path].runtime)
+    except KeyError:
+        return False
+    except (griffe.AliasResolutionError, griffe.CyclicAliasError):
+        # It goes through an object of another package, which is not loaded.
+        return True
+
+
 def _callable(obj: Object | Alias | None) -> griffe.Function | None:
     """The function that a call of the object runs: itself, or `__init__` of a class."""
     if obj is not None and obj.is_class:
@@ -229,6 +241,17 @@ def _lost_bases(breakage: griffe.Breakage) -> list[str]:
     ]
 
 
+def _kept_paths(old: Object | Alias, new: Object | Alias) -> set[str]:
+    """Public paths of objects griffe reports as removed that still work: the object moved."""
+    return {
+        path
+        for breakage in griffe.find_breaking_changes(old, new)
+        if breakage.kind is griffe.BreakageKind.OBJECT_REMOVED
+        for path in _public_paths(breakage.obj)
+        if _exists(new.modules_collection, path)
+    }
+
+
 def _explain_all(old: Object | Alias, new: Object | Alias) -> list[Change]:
     """The breaking changes between two versions of a module."""
     changes = []
@@ -236,8 +259,8 @@ def _explain_all(old: Object | Alias, new: Object | Alias) -> list[Change]:
     for breakage in griffe.find_breaking_changes(old, new):
         if breakage.kind is griffe.BreakageKind.CLASS_REMOVED_BASE:
             lost.setdefault(breakage.obj.path, (breakage.obj, []))[1].extend(_lost_bases(breakage))
-        else:
-            changes.append(_explain(breakage, old.modules_collection, new.modules_collection))
+        elif change := _explain(breakage, old.modules_collection, new.modules_collection):
+            changes.append(change)
     # One Change per class, however many bases it lost.
     changes.extend(
         Change(
@@ -256,7 +279,8 @@ def _explain(
     breakage: griffe.Breakage,
     old_modules: griffe.ModulesCollection,
     new_modules: griffe.ModulesCollection,
-) -> Change:
+) -> Change | None:
+    """The Change, or None when a removed object can still be used by all of its public paths."""
     old, new = breakage.old_value, breakage.new_value
     obj = breakage.obj
     parameter = _parameter(old, new)
@@ -265,9 +289,14 @@ def _explain(
     if parameter is None and old is not None and new is not None:
         details = f"{_shorten(old)} -> {_shorten(new)}"
 
-    public_paths = _public_paths(obj)
+    public_paths, definition_path = _public_paths(obj), obj.path
     signature, added_parameters, added_names = "", (), ()
     if breakage.kind is griffe.BreakageKind.OBJECT_REMOVED:
+        public_paths = tuple(path for path in public_paths if not _exists(new_modules, path))
+        if not public_paths:
+            return None
+        if _exists(new_modules, definition_path):
+            definition_path = public_paths[0]
         added_names = _added_names(public_paths, old_modules, new_modules)
     elif function := _callable(obj):
         signature = _signature(function)
@@ -275,7 +304,7 @@ def _explain(
     return Change(
         kind=breakage.kind.value,
         public_paths=public_paths,
-        definition_path=obj.path,
+        definition_path=definition_path,
         parameter=parameter,
         details=details,
         signature=signature,
@@ -294,6 +323,21 @@ def _load(module: str, directory: Path) -> Object | Alias:
         resolve_aliases=True,
         resolve_implicit=True,
     )
+
+
+def _compare(module: str, old_dir: Path, new_dir: Path) -> list[Change]:
+    """The breaking changes between two versions of a module, including objects that moved.
+
+    When `demo.utils.X` moves and `demo.X` still imports it, griffe compares `demo.X` only if it is
+    in `__all__`. Without that, a parameter the moved object lost would go unnoticed, so such
+    paths are marked as public.
+    """
+    kept = _kept_paths(_load(module, old_dir), _load(module, new_dir))
+    # Loaded again: finding changes makes griffe record more paths on the objects it visits.
+    old, new = _load(module, old_dir), _load(module, new_dir)
+    for path in kept:
+        old.modules_collection[path].public = True
+    return _explain_all(old, new)
 
 
 def diff(package: str, old_version: str, new_version: str) -> list[Change]:
@@ -321,7 +365,7 @@ def diff(package: str, old_version: str, new_version: str) -> list[Change]:
                     Change(kind=MODULE_REMOVED, public_paths=(module,), definition_path=module)
                 )
                 continue
-            changes.extend(_explain_all(_load(module, old_dir), _load(module, new_dir)))
+            changes.extend(_compare(module, old_dir, new_dir))
 
     changes = [c for c in changes if c.definition_path.rsplit(".", 1)[-1] not in IGNORED_NAMES]
     return sorted(set(changes), key=lambda change: (change.kind, change.labels()))

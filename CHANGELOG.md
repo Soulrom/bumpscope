@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- An object whose definition moved to another module was reported as removed from every path, even
+  those that still work, such as `marshmallow.EXCLUDE` in marshmallow 4. Only the paths that are
+  gone are listed now, and the moved object itself is compared with the old one.
+
 ## [0.3.0] - 2026-12-23
 
 A report for coding agents.

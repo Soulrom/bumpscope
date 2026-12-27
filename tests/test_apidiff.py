@@ -154,6 +154,101 @@ def test_added_names_are_named_by_their_public_path(publish):
     assert {change.added_names for change in changes} == {("demo.fetch",)}
 
 
+MOVED_OLD = {
+    "demo/__init__.py": "from demo.utils import X\n",
+    "demo/utils.py": "class X:\n    def send(self): ...\n",
+}
+MOVED_NEW = {
+    "demo/__init__.py": "from demo.constants import X\n",
+    "demo/constants.py": "class X:\n    def send(self): ...\n",
+    "demo/utils.py": "",
+}
+
+
+@pytest.mark.parametrize(
+    ("new", "targets"),
+    [
+        pytest.param({}, [["demo.utils.X"]], id="re-export stays"),
+        pytest.param(
+            {"demo/utils.py": "from demo.constants import X\n"}, [], id="every path stays"
+        ),
+        pytest.param(
+            {"demo/__init__.py": ""}, [["demo.X", "demo.utils.X"]], id="re-export is gone too"
+        ),
+        # Now from another package: griffe cannot follow it, but the import still works.
+        pytest.param(
+            {"demo/__init__.py": "from other import X\n"}, [["demo.utils.X"]], id="other package"
+        ),
+        # Type checkers see this one, but importing it fails.
+        pytest.param(
+            {
+                "demo/__init__.py": "from typing import TYPE_CHECKING\n"
+                "if TYPE_CHECKING:\n    from demo.constants import X\n"
+            },
+            [["demo.X", "demo.utils.X"]],
+            id="only for type checkers",
+        ),
+    ],
+)
+def test_moved_object_is_removed_only_from_paths_that_are_gone(publish, new, targets):
+    publish("1.0", MOVED_OLD)
+    publish("2.0", MOVED_NEW | new)
+
+    changes = apidiff.diff("demo", "1.0", "2.0")
+
+    assert [change.targets() for change in changes] == targets
+
+
+def test_moved_class_that_lost_a_method_reports_the_method(publish):
+    publish("1.0", MOVED_OLD)
+    publish("2.0", MOVED_NEW | {"demo/constants.py": "class X: ...\n"})
+
+    targets = [change.targets() for change in apidiff.diff("demo", "1.0", "2.0")]
+
+    assert sorted(targets) == [["demo.X.send", "demo.utils.X.send"], ["demo.utils.X"]]
+
+
+def test_definition_that_still_exists_is_not_a_target(publish):
+    # `demo.X` is another class now, but `demo.utils.X` is the same as before.
+    exports = "\n__all__ = ['X']\n"
+    publish("1.0", MOVED_OLD | {"demo/__init__.py": "from demo.utils import X\n" + exports})
+    publish(
+        "2.0",
+        MOVED_OLD
+        | {
+            "demo/__init__.py": "from demo.constants import X\n" + exports,
+            "demo/constants.py": "class X: ...\n",
+        },
+    )
+
+    [change] = apidiff.diff("demo", "1.0", "2.0")
+
+    assert change.targets() == ["demo.X.send"]
+
+
+def test_moved_function_still_reports_a_lost_parameter(publish):
+    publish(
+        "1.0",
+        {
+            "demo/__init__.py": "from demo.a import get\n",
+            "demo/a.py": "def get(url, proxies=None): ...\n",
+        },
+    )
+    publish(
+        "2.0",
+        {
+            "demo/__init__.py": "from demo.b import get\n",
+            "demo/a.py": "",
+            "demo/b.py": "def get(url): ...\n",
+        },
+    )
+
+    changes = {change.kind: change for change in apidiff.diff("demo", "1.0", "2.0")}
+
+    assert "demo.get(proxies)" in changes["Parameter was removed"].labels()
+    assert changes["Public object was removed"].targets() == ["demo.a.get"]
+
+
 def test_change_is_named_by_its_public_paths(publish):
     publish(
         "1.0",
